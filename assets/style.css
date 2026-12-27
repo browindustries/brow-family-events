@@ -196,3 +196,6 @@ body:not(.locked) .hero{height:calc(100svh - 66px)}
 .flowing header{background:var(--ground)}
 #flow form>.cta,#flow .wide{position:sticky;bottom:0;box-shadow:0 8px 0 16px #fff}
 @media(max-width:899px){body:not(.locked) #heroGo{top:calc(100svh - 150px)}}
+.switch button{line-height:1.1}.switch small{display:block;font-size:.8rem;font-weight:600;opacity:.85}
+header .mark{display:flex;align-items:center;gap:9px}header .mark img{border-radius:9px}
+@media(max-width:620px){header .mark span{display:none}header{gap:8px;padding:8px 12px}.switch{flex:1}.switch button{flex:1;padding:4px 6px;font-size:.88rem;min-height:42px}.switch small{font-size:.8rem}}

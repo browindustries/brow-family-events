@@ -1,7 +1,8 @@
 -- Starter content. Everything here can be changed from the organizer panel on the site.
 insert into fam.settings values
-('thanksgiving','{"date":"2027-11-20","start":"12:00","plan":"12:00 Doors open, coats off, coffee on\n2:00 Dinner\n4:00 Names get drawn for the gift exchange\n4:30 Pie and football"}'),
-('christmas','{"date":"2027-12-18","start":"11:00","plan":"11:00 Doors open, cocoa on\n1:00 Dinner\n3:00 Kids open gifts\n3:30 Gift exchange\n5:00 Cookies, cards and leftovers"}')
+('christmas2026','{"title":"Family Christmas","date":"2027-01-09","start":"11:00","plan":"11:00 Doors open, cocoa on\n1:00 Dinner\n3:00 Kids open gifts\n3:30 Gift exchange\n5:00 Cookies, cards and leftovers"}'),
+('thanksgiving','{"title":"Thanksgiving","date":"2027-11-20","start":"12:00","plan":"12:00 Doors open, coats off, coffee on\n2:00 Dinner\n4:00 Names get drawn for the gift exchange\n4:30 Pie and football"}'),
+('christmas','{"title":"Christmas 2027","date":"2027-12-18","start":"11:00","plan":"11:00 Doors open, cocoa on\n1:00 Dinner\n3:00 Kids open gifts\n3:30 Gift exchange\n5:00 Cookies, cards and leftovers"}')
 on conflict do nothing;
 insert into fam.dishes(event,course,name) values
 ('thanksgiving','Mains','Turkey'),('thanksgiving','Mains','Second turkey'),('thanksgiving','Mains','Ham'),
@@ -15,3 +16,4 @@ insert into fam.dishes(event,course,name) values
 insert into fam.fund_items(event,name,cost) values
 ('thanksgiving','Turkeys and ham',140),('thanksgiving','Table and chair rental',120),('thanksgiving','Plates, cups and ice',40),
 ('christmas','Ham and roast',150),('christmas','Gifts for the kids',200),('christmas','Table and chair rental',100);
+insert into fam.dishes(event,course,name) select 'christmas2026',course,name from fam.dishes where event='christmas' order by pos;

@@ -1,19 +1,24 @@
-import { call, flush, pay, PREVIEW } from './store.js';
-import qrcode from './qrcode.min.js';
+import { call, flush, pay, PREVIEW } from './store.js?v=20261226220508';
+import qrcode from './qrcode.min.js?v=20261226220508';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const mem = { get(k) { try { return localStorage.getItem('brow.' + k); } catch { return null; } }, set(k, v) { try { v == null ? localStorage.removeItem('brow.' + k) : localStorage.setItem('brow.' + k, v); } catch { /* private mode */ } } };
-const NAMES = { thanksgiving: 'Thanksgiving', christmas: 'Christmas' };
+const NAMES = { christmas2026: 'Family Christmas', thanksgiving: 'Thanksgiving', christmas: 'Christmas 2027' };
+const theme = e => e === 'thanksgiving' ? 'thanksgiving' : 'christmas';
 const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const TICK = '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M2 7.5 5.5 11 12 3.5"/></svg>';
-const DATES = { thanksgiving: { date: '2027-11-20', start: '12:00' }, christmas: { date: '2027-12-18', start: '11:00' } };
+const DATES = { christmas2026: { date: '2027-01-09', start: '11:00' }, thanksgiving: { date: '2027-11-20', start: '12:00' }, christmas: { date: '2027-12-18', start: '11:00' } };
 
-let S = null, code = null, me = mem.get('hh'), ev = 'thanksgiving', scene = null, match = null, amount = 20, editing = false, armed = null;
+let S = null, code = null, me = mem.get('hh'), ev = 'christmas2026', scene = null, match = null, amount = 20, editing = false, armed = null;
 const drafts = new Map();
 
 /* ---------- helpers ---------- */
-const other = e => e === 'thanksgiving' ? 'christmas' : 'thanksgiving';
+const upcoming = () => { const l = Object.keys(NAMES).filter(e => daysTo(day(info(e).date)) >= -2).sort((a, b) => info(a).date < info(b).date ? -1 : 1); return l.length ? l : ['christmas']; };
+// names for the January 9 Christmas are their own hat; Thanksgiving is where the next Christmas gets drawn
+const pool = () => ev === 'christmas2026' ? 'christmas2026' : 'christmas';
+const hat = () => S.gifts.filter(g => g.event === pool());
+const drawn = () => S.drawn.includes(pool());
 const info = (e = ev) => ({ ...DATES[e], ...(S?.settings?.[e] || {}) });
 const day = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
 const long = iso => day(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
@@ -68,14 +73,14 @@ const ensure = async () => me && hh(me) ? hh(me).reachable || details() : pickHo
 /* ---------- guided RSVP: a sheet over the table, both holidays at once ---------- */
 const onboard = async () => { if (await ensure() && !S.rsvps.some(r => r.hh === me)) flow(); };
 function flow(step = 'seats') {
-  const box = $('#flow'), coming = Object.keys(NAMES).filter(e => S.rsvps.some(r => r.hh === me && r.event === e && r.status !== 'no')), bed = S.rsvps.some(r => r.hh === me && r.need_bed && r.status !== 'no');
+  const box = $('#flow'), coming = upcoming().filter(e => S.rsvps.some(r => r.hh === me && r.event === e && r.status !== 'no')), bed = S.rsvps.some(r => r.hh === me && r.need_bed && r.status !== 'no');
   const order = ['seats', ...(coming.length || step === 'seats' ? ['dish'] : []), ...(bed ? ['bed'] : []), 'done'], at = order.indexOf(step), next = () => flow(order[at + 1]);
   const count = (id, l, v) => `<div class="field"><label for="${id}">${l}</label><div class="count"><button type="button" data-step="-1" aria-label="Fewer ${l.toLowerCase()}">&minus;</button><input id="${id}" type="number" inputmode="numeric" min="0" max="40" value="${v}"><button type="button" data-step="1" aria-label="More ${l.toLowerCase()}">+</button></div></div>`;
   const view = {
-    seats: () => `<h3 id="flowT">Who's coming?</h3><form class="stack">${Object.keys(NAMES).map(e => `<fieldset><legend>${NAMES[e]}, ${short(info(e).date)}</legend><div class="picks">${[['yes', "We're in"], ['maybe', 'Maybe'], ['no', "Can't"]].map(([v, l]) => `<label><input type="radio" name="f-${e}" value="${v}" ${v === 'yes' ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>`).join('')}<div class="pair">${count('fA', 'Adults', 2)}${count('fK', 'Kids', 0)}</div><label class="check"><input type="checkbox" id="fBed">We need a place to stay</label><div class="field"><label for="fDiet">Allergies or food notes</label><input id="fDiet" maxlength="200"></div><button class="cta">Save our seats</button></form>`,
+    seats: () => `<h3 id="flowT">Who's coming?</h3><form class="stack">${upcoming().map((e, n) => `<fieldset><legend>${NAMES[e]}, ${short(info(e).date)}</legend><div class="picks">${[['yes', "We're in"], ['maybe', 'Maybe'], ['no', "Can't"]].map(([v, l]) => `<label><input type="radio" name="f-${e}" value="${v}" ${v === 'yes' && !n ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>`).join('')}<div class="pair">${count('fA', 'Adults', 2)}${count('fK', 'Kids', 0)}</div><label class="check"><input type="checkbox" id="fBed">We need a place to stay</label><div class="field"><label for="fDiet">Allergies or food notes</label><input id="fDiet" maxlength="200"></div><button class="cta">Save our seats</button></form>`,
     dish: () => `<h3 id="flowT">What can you bring?</h3>${coming.map(e => `<h4>${NAMES[e]}</h4><div class="chips">${S.dishes.filter(d => d.event === e && (!d.hh || d.hh === me)).map(d => `<button aria-pressed="${d.hh === me}" data-id="${esc(d.id)}">${esc(d.name)}</button>`).join('')}</div>`).join('')}<button class="cta wide" data-next>${S.dishes.some(d => d.hh === me) ? 'Next' : 'Decide later'}</button>`,
     bed: () => `<h3 id="flowT">Pick a room</h3>${S.rooms.filter(r => coming.includes(r.event) && (!r.guest || r.guest === me) && r.hh !== me).map(r => `<button class="bed" data-room="${esc(r.id)}" aria-pressed="${r.guest === me}"><b>${nm(r.hh)}, sleeps ${r.sleeps}</b><span>${NAMES[r.event]}. ${esc(r.area)}${r.note ? `. ${esc(r.note)}` : ''}</span></button>`).join('') || '<p>No rooms posted yet. Your name is on the list, and everyone local can see you need one.</p>'}<button class="cta wide" data-next>Next</button>`,
-    done: () => `<h3 id="flowT">${coming.length ? 'Your place is set' : "We'll miss you"}</h3><p>${coming.length ? `${coming.map(e => NAMES[e]).join(' and ')}, you're on the list. A confirmation is headed to your email.` : 'If plans change, come back and grab a chair.'}</p><div class="stack" style="margin-top:18px"><button class="cta" data-to="${coming.length ? 'gifts' : 'cards'}">${coming.length ? 'Join the gift exchange' : 'See the birthday chain'}</button><button class="cta plain" data-to="fund">Chip in</button><button class="link" data-to="share">Send the invite to someone</button></div>`,
+    done: () => `<h3 id="flowT">${coming.length ? 'Your place is set' : "We'll miss you"}</h3><p>${coming.length ? `You're on the list for ${coming.map(e => NAMES[e]).join(' and ')}. A confirmation is headed to your email.` : 'If plans change, come back and grab a chair.'}</p><div class="stack" style="margin-top:18px"><button class="cta" data-to="${coming.length ? 'gifts' : 'cards'}">${coming.length ? 'Join the gift exchange' : 'See the birthday chain'}</button><button class="cta plain" data-to="fund">Chip in</button><button class="link" data-to="share">Send the invite to someone</button></div>`,
   };
   const keep = box.scrollTop, same = box.dataset.at === step; box.dataset.at = step;
   box.innerHTML = `<div class="bar"><div class="dots" role="img" aria-label="Step ${at + 1} of ${order.length}">${order.map((_, i) => `<i class="${i <= at ? 'on' : ''}"></i>`).join('')}</div><button class="x" data-x aria-label="Close">&times;</button></div>${view[step]()}`;
@@ -93,10 +98,10 @@ function flow(step = 'seats') {
     if (d.room) { b.disabled = true; await act('room', { id: d.room, do: b.getAttribute('aria-pressed') === 'true' ? 'free' : 'take' }); return flow('bed'); }
   };
   const f = $('form', box); if (f) f.onsubmit = async e => {
-    e.preventDefault(); const pick = k => $(`input[name=f-${k}]:checked`, f).value, a = num('fA'), k = num('fK'), any = Object.keys(NAMES).some(x => pick(x) !== 'no'); if (any && a + k < 1) return toast('Add at least one person.');
-    const base = { adults: a, kids: k, need_bed: $('#fBed').checked, diet: val('fDiet') }, want = Object.keys(NAMES).map(x => [x, pick(x)]);
+    e.preventDefault(); const a = num('fA'), k = num('fK'), want = upcoming().map(x => [x, $(`input[name=f-${x}]:checked`, f)?.value]).filter(x => x[1]), any = want.some(x => x[1] !== 'no'); if (any && a + k < 1) return toast('Add at least one person.');
+    const base = { adults: a, kids: k, need_bed: $('#fBed').checked, diet: val('fDiet') };
     for (const [event, status] of want) if (!await act('rsvp', { event, status, ...base }, null, f)) return;
-    if (!any) return flow('done'); if (want[0][1] === 'no') setEvent('christmas'); flow('dish');
+    if (!any) return flow('done'); setEvent(want.find(x => x[1] !== 'no')[0]); flow('dish');
   };
 }
 
@@ -106,15 +111,15 @@ const V = {
     const list = todo(); return `${PREVIEW ? '<p style="max-width:1080px;margin:0 auto 6px">Preview with sample families. Nothing here is saved.</p>' : ''}<ol>${list.map(t => `<li class="${t.done ? 'done' : ''}"><a href="#${t.to}"><i>${t.done ? TICK : ''}</i><span>${t.label}${t.done ? '<span class="skip"> done</span>' : ''}</span></a></li>`).join('')}</ol>`;
   },
   rsvp() {
-    const all = S.rsvps.filter(r => r.event === ev), yes = all.filter(r => r.status === 'yes'), r = mine(all)[0], prev = r || mine(S.rsvps, other(ev))[0] || { adults: 2, kids: 0 };
+    const all = S.rsvps.filter(r => r.event === ev), yes = all.filter(r => r.status === 'yes'), r = mine(all)[0], prev = r || S.rsvps.find(x => x.hh === me) || { adults: 2, kids: 0 };
     const heads = yes.reduce((n, x) => n + x.adults + x.kids, 0);
     const left = `<div><h2>${NAMES[ev]} seats</h2>${heads ? `<span class="tally">${heads}</span><p>${heads === 1 ? 'person' : 'people'} coming so far, ${plural(yes.reduce((n, x) => n + x.kids, 0), 'kid')} included</p>
       <ul class="guests">${yes.map(x => `<li><span>${nm(x.hh)}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span><b>${x.adults + x.kids}</b></li>`).join('')}${all.filter(x => x.status === 'maybe').map(x => `<li><span>${nm(x.hh)}</span><span>Maybe</span></li>`).join('')}</ul>
 ` : '<p class="lede">The table is wide open. Be the first household to pull up a chair.</p>'}</div>`;
     if (r && !editing) {
-      const o = other(ev), od = mine(S.rsvps, o)[0];
+      const o = upcoming().find(e => !mine(S.rsvps, e)[0]);
       return `<div class="split">${left}<div class="saved"><strong>${r.status === 'yes' ? `You're in. ${plural(r.adults + r.kids, 'seat')} saved.` : r.status === 'maybe' ? 'You are down as a maybe.' : `We'll miss you at ${NAMES[ev]}.`}</strong>
-        ${r.diet ? `<p>Food notes: ${esc(r.diet)}</p>` : ''}<div class="row">${od ? '' : `<button class="cta" data-ev="${o}" data-go="rsvp">Save seats for ${NAMES[o]}</button>`}${r.status !== 'no' ? '<button class="cta plain" data-do="ics">Add to calendar</button>' : ''}</div><button class="link" data-do="edit">Change our answer</button></div></div>`;
+        ${r.diet ? `<p>Food notes: ${esc(r.diet)}</p>` : ''}<div class="row">${!o ? '' : `<button class="cta" data-ev="${o}" data-go="rsvp">Save seats for ${NAMES[o]}</button>`}${r.status !== 'no' ? '<button class="cta plain" data-do="ics">Add to calendar</button>' : ''}</div><button class="link" data-do="edit">Change our answer</button></div></div>`;
     }
     const st = r?.status || 'yes', cnt = (id, label, v) => `<div class="field"><label for="${id}">${label}</label><div class="count"><button type="button" data-step="-1" aria-label="Fewer ${label.toLowerCase()}">&minus;</button><input id="${id}" type="number" inputmode="numeric" min="0" max="40" value="${v}"><button type="button" data-step="1" aria-label="More ${label.toLowerCase()}">+</button></div></div>`;
     return `<div class="split">${left}<form class="stack" data-form="rsvp">
@@ -149,10 +154,10 @@ const V = {
       <form class="inline" data-form="dish"><div class="field"><label for="dishName">Bring something else</label><input id="dishName" maxlength="60" minlength="2" placeholder="Grandma's noodles" required></div><div class="field"><label for="dishCourse">Goes with</label><select id="dishCourse">${['Mains', 'Sides', 'Desserts', 'Drinks and extras'].map(c => `<option ${c === 'Sides' ? 'selected' : ''}>${c}</option>`).join('')}</select></div><button class="cta">Add our dish</button></form></div></div>`;
   },
   gifts() {
-    const g = S.settings.gift || {}, inHat = S.gifts, ours = inHat.filter(x => x.hh === me), when = short(info('thanksgiving').date);
-    const left = `<div><h2>Gift exchange</h2><p class="lede">${S.drawn ? 'Names are drawn. Tap yours and enter your PIN to see who you have. Nobody else can.' : `Put your name in the hat before ${when}. Everyone draws one person, never someone from their own house if we can help it.`}</p>${g.budget ? `<p class="lede">Spend about ${money(g.budget)}.</p>` : ''}</div>`;
-    const tags = inHat.length ? `<div><h3>${S.drawn ? 'Find your name' : `${plural(inHat.length, 'name')} in the hat`}</h3><ul class="tags">${inHat.map(x => S.drawn ? `<li><button data-gift="${esc(x.id)}">${esc(x.name)}</button></li>` : `<li>${esc(x.name)}</li>`).join('')}</ul></div>` : '';
-    const right = S.drawn ? `${match ? `<div class="reveal" tabindex="-1" id="match">You're buying for<strong>${esc(match.name)}</strong>${match.wish ? `<p>${esc(match.wish)}</p>` : '<p>No wish list. You know them, go with your gut.</p>'}<button class="link" data-do="hide">Hide this</button></div>` : ''}${tags}`
+    const g = S.settings.gift || {}, inHat = hat(), out = drawn(), ours = inHat.filter(x => x.hh === me), when = short(info('thanksgiving').date);
+    const left = `<div><h2>${NAMES[pool()]} gift exchange</h2><p class="lede">${out ? 'Names are drawn. Tap yours and enter your PIN to see who you have. Nobody else can.' : `${pool() === 'christmas2026' ? 'Put your name in the hat now. We draw as soon as everyone is in.' : `Put your name in the hat before ${when}.`} Everyone draws one person, never someone from their own house if we can help it.`}</p>${g.budget ? `<p class="lede">Spend about ${money(g.budget)}.</p>` : ''}</div>`;
+    const tags = inHat.length ? `<div><h3>${out ? 'Find your name' : `${plural(inHat.length, 'name')} in the hat`}</h3><ul class="tags">${inHat.map(x => out ? `<li><button data-gift="${esc(x.id)}">${esc(x.name)}</button></li>` : `<li>${esc(x.name)}</li>`).join('')}</ul></div>` : '';
+    const right = out ? `${match ? `<div class="reveal" tabindex="-1" id="match">You're buying for<strong>${esc(match.name)}</strong>${match.wish ? `<p>${esc(match.wish)}</p>` : '<p>No wish list. You know them, go with your gut.</p>'}<button class="link" data-do="hide">Hide this</button></div>` : ''}${tags}`
       : `${tags}<form class="stack" data-form="gift"><div class="pair"><div class="field"><label for="gName">${ours.length ? 'Add another name' : 'Your name'}</label><input id="gName" maxlength="40" minlength="2" required></div><div class="field"><label for="gPin">Pick a 4-number PIN</label><input id="gPin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" title="4 numbers" required></div></div><div class="field"><label for="gWish">Wish list for whoever draws you</label><textarea id="gWish" maxlength="300" placeholder="Sizes, hobbies, a link or two"></textarea></div><button class="cta">Put me in the hat</button></form>`;
     return `<div class="split">${left}<div class="hat">${right}</div></div>`;
   },
@@ -189,14 +194,14 @@ const V = {
         <ul class="items">${S.pledges.filter(x => x.event === ev).map(x => `<li><label class="check"><input type="checkbox" data-received="${esc(x.id)}" ${x.received ? 'checked' : ''}>${nm(x.hh)}, ${money(x.amount)} received</label>${rm('pledges', x.id)}</li>`).join('')}</ul>
         <form class="inline" style="margin:0" data-form="pay"><div class="field"><label for="pLabel">Payment app</label><input id="pLabel" placeholder="Venmo" value="${esc(pay.label)}"></div><div class="field"><label for="pUrl">Payment link</label><input id="pUrl" type="url" placeholder="https://" pattern="https://.*" value="${esc(pay.url)}"></div><button class="cta">Save link</button></form></div></details>
       <details id="o3"><summary>${NAMES[ev]} menu</summary><div class="hat"><ul class="items">${S.dishes.filter(x => x.event === ev).map(x => `<li><span>${esc(x.name)}${x.hh ? `, ${nm(x.hh)}` : ''}</span>${rm('dishes', x.id)}</li>`).join('')}</ul><form class="inline" style="margin:0" data-form="menuitem"><div class="field"><label for="mName">Dish we need</label><input id="mName" minlength="2" required></div><div class="field"><label for="mCourse">Course</label><select id="mCourse">${['Mains', 'Sides', 'Desserts', 'Drinks and extras'].map(c => `<option>${c}</option>`).join('')}</select></div><button class="cta">Add to menu</button></form></div></details>
-      <details id="o4"><summary>Gift exchange draw</summary><div class="hat"><form class="inline" style="margin:0;grid-template-columns:1fr auto;align-items:end" data-form="budget"><div class="field"><label for="gBudget">Spending target in dollars</label><input id="gBudget" type="number" min="1" value="${esc(g.budget)}"></div><button class="cta">Save</button></form><ul class="items">${S.gifts.map(x => `<li><span>${esc(x.name)}, ${nm(x.hh)}</span>${x.locked ? `<button class="link" data-unlock="${esc(x.id)}">Unlock PIN</button>` : ''}${S.drawn ? '' : rm('gifts', x.id)}</li>`).join('')}</ul><div>${S.drawn ? `<button class="cta plain" data-do="undraw">${armed === 'undraw' ? 'Tap again to undo the draw' : 'Undo the draw'}</button>` : `<button class="cta" data-do="draw" ${S.gifts.length < 3 ? 'disabled' : ''}>Draw names now</button>`}</div></div></details>
+      <details id="o4"><summary>${NAMES[pool()]} gift draw</summary><div class="hat"><form class="inline" style="margin:0;grid-template-columns:1fr auto;align-items:end" data-form="budget"><div class="field"><label for="gBudget">Spending target in dollars</label><input id="gBudget" type="number" min="1" value="${esc(g.budget)}"></div><button class="cta">Save</button></form><ul class="items">${hat().map(x => `<li><span>${esc(x.name)}, ${nm(x.hh)}</span>${x.locked ? `<button class="link" data-unlock="${esc(x.id)}">Unlock PIN</button>` : ''}${drawn() ? '' : rm('gifts', x.id)}</li>`).join('')}</ul><div>${drawn() ? `<button class="cta plain" data-do="undraw">${armed === 'undraw' ? 'Tap again to undo the draw' : 'Undo the draw'}</button>` : `<button class="cta" data-do="draw" ${hat().length < 3 ? 'disabled' : ''}>Draw names now</button>`}</div></div></details>
       <details id="o5"><summary>Contacts and birthdays</summary><div><div class="row" style="margin:0 0 14px"><button class="cta" data-do="emails">Copy all emails</button></div><ul class="items">${S.households.map(x => { const c = S.contacts[x.id] || {}; return `<li><span>${esc(x.name)}<small>${c.email ? esc(c.email) : 'No email yet'}${c.phone ? `, ${esc(c.phone)}` : ''}</small></span>${rm('households', x.id)}</li>`; }).join('')}${S.kids.map(x => `<li><span>${esc(x.name)}, ${MONTHS[x.month - 1]} ${x.day}</span>${rm('kids', x.id)}</li>`).join('')}</ul></div></details></div>`;
   },
 };
 const todo = () => { const r = mine(S.rsvps)[0], away = r?.status === 'no'; return [
   { to: 'rsvp', label: 'Save seats', cta: 'Save our seats', nudge: `${NAMES[ev]} is ${short(info().date)}`, done: !!r },
   ...(away ? [] : [{ to: 'menu', label: 'Pick a dish', cta: 'Pick a dish', nudge: `${plural(S.dishes.filter(d => d.event === ev && !d.hh).length, 'dish', 'dishes')} still open`, done: mine(S.dishes).length > 0 }]),
-  ...(S.drawn && !S.gifts.some(g => g.hh === me) ? [] : [{ to: 'gifts', label: 'Join the gift exchange', cta: 'Get in the hat', nudge: `${plural(S.gifts.length, 'name')} in the hat`, done: S.gifts.some(g => g.hh === me) }]),
+  ...(drawn() && !hat().some(g => g.hh === me) ? [] : [{ to: 'gifts', label: 'Join the gift exchange', cta: 'Get in the hat', nudge: `${plural(hat().length, 'name')} in the hat`, done: hat().some(g => g.hh === me) }]),
   ...(r?.need_bed && !away ? [{ to: 'rooms', label: 'Find a room', cta: 'Find a room', nudge: `${plural(S.rooms.filter(x => x.event === ev && !x.guest).length, 'room')} open`, done: S.rooms.some(x => x.event === ev && x.guest === me) }] : []),
   { to: 'fund', label: 'Chip in', cta: 'Chip in', nudge: 'Help fill the pie', done: mine(S.pledges).length > 0 },
   { to: 'cards', label: 'Birthday cards', cta: 'Join the chain', nudge: 'Birthday card chain', done: S.kids.some(k => k.hh === me) || S.cards.some(c => c.hh === me) }]; };
@@ -205,7 +210,8 @@ const todo = () => { const r = mine(S.rsvps)[0], away = r?.status === 'no'; retu
 function hero() {
   const i = info(), n = daysTo(day(i.date));
   $('#heroDate').textContent = `${NAMES[ev]}, ${long(i.date)}${n > 1 ? `. ${n} days to go.` : n === 1 ? '. Tomorrow!' : n === 0 ? '. Today!' : ''}`;
-  document.body.dataset.event = ev; $('meta[name=theme-color]').content = ev === 'christmas' ? '#bfe0ea' : '#f4b52e';
+  document.body.dataset.event = theme(ev); $('meta[name=theme-color]').content = theme(ev) === 'christmas' ? '#bfe0ea' : '#f4b52e';
+  $('.switch').innerHTML = upcoming().map(e => `<button data-ev="${e}">${e === 'thanksgiving' ? 'Thanksgiving' : 'Christmas'}<small>${day(info(e).date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small></button>`).join('');
   $$('.switch button').forEach(b => b.setAttribute('aria-pressed', b.dataset.ev === ev));
 }
 function render() {
@@ -223,9 +229,9 @@ function render() {
   for (const k of ['menu', 'rooms', 'gifts', 'fund', 'cards']) { const n = list.find(t => !t.done && t.to !== k); if (n) $('#' + k).insertAdjacentHTML('beforeend', `<a class="nextup" href="#${n.to}"><span>${n.nudge}</span><b>${n.cta}</b></a>`); }
   $('#tabs').hidden = false; $('#tabs').innerHTML = TABS.map(([k, l, ids]) => `<a href="#${ids[k === 'plan' ? 0 : ids.length - 1]}" data-t="${k}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${ICON[k]}"/></svg>${l}${list.some(t => !t.done && ids.includes(t.to)) ? '<i></i>' : ''}</a>`).join(''); setTab(tab);
   const yes = S.rsvps.filter(x => x.event === ev && x.status === 'yes').map(x => ({ id: x.hh, name: hh(x.hh)?.name || '' })).sort((a, b) => (b.id === me) - (a.id === me));
-  scene?.setTheme(ev); scene?.setSeats(yes);
+  scene?.setTheme(theme(ev)); scene?.setSeats(yes);
 }
-function setEvent(e) { if (e === ev) return; ev = e; editing = false; ['st-yes', 'st-maybe', 'st-no', 'adults', 'kids', 'diet', 'need_bed', 'note', 'oDate', 'oStart', 'oHost', 'oAddr', 'oNotes', 'oPlan'].forEach(i => drafts.delete(i)); mem.set('ev', e); S ? render() : hero(); scene?.setTheme(e); }
+function setEvent(e) { if (e === ev) return; ev = e; editing = false; match = null; ['st-yes', 'st-maybe', 'st-no', 'adults', 'kids', 'diet', 'need_bed', 'note', 'oDate', 'oStart', 'oHost', 'oAddr', 'oNotes', 'oPlan'].forEach(i => drafts.delete(i)); mem.set('ev', e); S ? render() : hero(); scene?.setTheme(theme(e)); }
 const ICON = { plan: 'M7 3v18M7 12h9v9M7 5h9v7', menu: 'M7 3v7a2 2 0 0 0 4 0V3M9 12v9M16 3c-2 2-2 8 0 9v9', rooms: 'M14.5 9.5a4.5 4.5 0 1 0-4 4.5L12 15.5h2.500V18H17v2.500h3.500V17z', gifts: 'M4 10h16v10H4zM3 6.500h18V10H3zM12 6.500V20M12 6.500C9 6.500 7.500 3 9.500 3S12 6.500 12 6.500 12.500 3 14.500 3 15 6.500 12 6.500', fund: 'M12 3a9 9 0 1 0 9 9h-9zM15.500 2.500a8 8 0 0 1 6 6h-6z', cards: 'M3 6h18v13H3zM3 7l9 7 9-7' };
 const TABS = [['plan', 'Plan', ['top', 'steps', 'rsvp', 'day', 'share', 'organizer']], ['menu', 'Food', ['menu']], ['rooms', 'Rooms', ['rooms']], ['gifts', 'Gifts', ['gifts']], ['fund', 'Chip in', ['fund']], ['cards', 'Cards', ['cards']]];
 let tab = 'plan';
@@ -273,11 +279,11 @@ document.addEventListener('click', async e => {
     case 'copy': return copy(invite());
     case 'details': return void details();
     case 'emails': return copy(Object.values(S.contacts).map(c => c.email).filter(Boolean).join(', '), 'Emails copied');
-    case 'share': { const text = `Brow family Thanksgiving is ${short(info('thanksgiving').date)} and Christmas is ${short(info('christmas').date)}. Save your seats and pick a dish. Family code: ${S.settings.family_code}`; if (navigator.share) { try { await navigator.share({ text, url: invite() }); } catch (x) { if (x.name !== 'AbortError') copy(invite()); } } else copy(`${text} ${invite()}`); return; }
+    case 'share': { const text = `Brow family dates: ${upcoming().map(e => `${NAMES[e]} ${short(info(e).date)}`).join(', ')}. Save your seats and pick a dish. Family code: ${S.settings.family_code}`; if (navigator.share) { try { await navigator.share({ text, url: invite() }); } catch (x) { if (x.name !== 'AbortError') copy(invite()); } } else copy(`${text} ${invite()}`); return; }
     case 'host': if (await ensure()) { const on = S.votes.some(v => v.event === ev && v.hh === me); act('vote', { event: ev, options: on ? [] : ['host'] }, on ? 'Offer taken back' : 'Thank you! Your house is in the running'); } return;
     case 'group': { const n = Object.values(S.contacts).map(c => (c.phone || '').replace(/[^\d+]/g, '')).filter(Boolean); if (!n.length) return toast('No cell numbers yet.'); const t = encodeURIComponent(`${val('bBody')} ${invite()}`.trim()); location.href = /iPhone|iPad|Mac/.test(navigator.userAgent) ? `sms:/open?addresses=${n.join(',')}&body=${t}` : `sms:${n.join(',')}?body=${t}`; return; }
-    case 'draw': return void act('draw', {}, 'Names are drawn');
-    case 'undraw': if (arm('undraw')) { match = null; act('undraw', {}, 'Draw undone'); } return;
+    case 'draw': return void act('draw', { event: pool() }, 'Names are drawn');
+    case 'undraw': if (arm('undraw')) { match = null; act('undraw', { event: pool() }, 'Draw undone'); } return;
   }
 });
 function pinBox(id, name) {
@@ -291,7 +297,7 @@ document.addEventListener('submit', async e => {
     rsvp: async () => { const status = $('input[name=status]:checked').value, a = num('adults'), c = num('kids'); if (status !== 'no' && a + c < 1) return toast('Add at least one person.'); const r = await act('rsvp', { event: ev, status, adults: a, kids: c, need_bed: $('#need_bed').checked, diet: val('diet'), note: val('note') }, null, live); if (r) { editing = false; render(); if (status === 'yes') { go('top'); toast('Your chair is at the table'); } else { go('rsvp'); toast('Answer saved'); } } },
     dish: () => act('add_dish', { event: ev, name: val('dishName'), course: val('dishCourse') }, 'Dish added', live),
     room: () => act('add_room', { event: ev, sleeps: num('rSleeps'), area: val('rArea'), nights: val('rNights'), note: val('rNote') }, 'Room posted', live),
-    gift: () => act('join_gift', { name: val('gName'), pin: val('gPin'), wish: val('gWish') }, "You're in the hat. Remember that PIN", live),
+    gift: () => act('join_gift', { event: pool(), name: val('gName'), pin: val('gPin'), wish: val('gWish') }, "You're in the hat. Remember that PIN", live),
     pledge: async () => {
       const a = num('amt') || amount; if (e.submitter?.value !== 'card') return act('pledge', { event: ev, amount: a }, 'Pledged. Thank you!', live);
       e.submitter.disabled = true; try { location.href = await pay({ code, hh: me, event: ev, amount: a, cover_fee: $('#fee').checked }); } catch (x) { toast(x.message); e.submitter.disabled = false; }
@@ -299,7 +305,7 @@ document.addEventListener('submit', async e => {
     cast: async () => { const r = await act('broadcast', { event: ev, who: val('bWho'), email: $('#bMail').checked, sms: $('#bSms').checked, subject: val('bSubject') || 'News from the family', body: val('bBody'), nonce: Date.now().toString(36) }, null, live); if (r) toast(r.queued ? `${plural(r.queued, 'message')} on the way` : 'Nobody matched. Check who you picked.'); },
     kid: () => act('add_kid', { name: val('kName'), month: num('kMonth'), day: num('kDay') }, 'Birthday added', live),
     mailing: () => act('household', { name: hh(me).name, mailing: val('mailing') }, 'Address saved', live),
-    event: () => act('set', { k: ev, v: { date: val('oDate'), start: val('oStart'), host: val('oHost'), address: val('oAddr'), notes: val('oNotes'), plan: val('oPlan') } }, 'Details saved', live),
+    event: () => act('set', { k: ev, v: { ...S.settings[ev], date: val('oDate'), start: val('oStart'), host: val('oHost'), address: val('oAddr'), notes: val('oNotes'), plan: val('oPlan') } }, 'Details saved', live),
     cost: () => act('fund_item', { event: ev, name: val('cName'), cost: num('cCost') }, 'Cost added', live),
     pay: () => act('set', { k: 'pay', v: { ...S.settings.pay, label: val('pLabel'), url: val('pUrl') } }, 'Payment link saved', live),
     menuitem: () => act('menu_item', { event: ev, name: val('mName'), course: val('mCourse') }, 'Added to the menu', live),
@@ -311,13 +317,15 @@ document.addEventListener('input', e => { const i = e.target; if (!i.id || !i.cl
 
 /* ---------- start ---------- */
 async function unlock(c, quiet) {
-  try { S = await call(c, 'state', { hh: me }); code = c; mem.set('code', c); render(); return true; }
+  try { S = await call(c, 'state', { hh: me }); code = c; mem.set('code', c); }
   catch (e) { if (/code is not right/.test(e.message)) mem.set('code', null); if (!quiet || !/code is not right/.test(e.message)) $('#gate .err').textContent = e.message; return false; }
+  if (!upcoming().includes(ev)) ev = upcoming()[0];
+  render(); return true;
 }
 $('#gate').onsubmit = async e => { e.preventDefault(); const b = $('button', e.target); $('#gate .err').textContent = ''; b.disabled = true; const ok = await unlock($('#code').value.trim()); b.disabled = false; if (ok) onboard(); };
 const inHash = location.hash.match(/^#k=([^&]+)(?:&go=(\w+))?$/), paid = new URLSearchParams(location.search).get('paid'); if (inHash) history.replaceState(null, '', location.pathname);
 const saved = inHash ? decodeURIComponent(inHash[1]) : PREVIEW ? 'preview' : mem.get('code');
-if (mem.get('ev') && !PREVIEW) ev = mem.get('ev') === 'christmas' ? 'christmas' : 'thanksgiving'; else if (daysTo(day(DATES.thanksgiving.date)) < 0) ev = 'christmas';
+ev = !PREVIEW && upcoming().includes(mem.get('ev')) ? mem.get('ev') : upcoming()[0];
 hero(); if (saved) { $('#gate').hidden = true; unlock(saved, !inHash).then(async ok => {
   $('#gate').hidden = ok; if (!ok) return;
   if (paid) { history.replaceState(null, '', location.pathname); go('fund'); toast(paid === '1' ? 'Paid. Thank you!' : 'No charge made'); if (paid === '1') setTimeout(() => act('state'), 4000); }
@@ -325,9 +333,9 @@ hero(); if (saved) { $('#gate').hidden = true; unlock(saved, !inHash).then(async
 }); }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js')).then(m => {
+document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226220508')).then(m => {
   scene = m.createTable($('#table'), { still, onSeat: n => { if (!S) return $('#code').focus(); if (n) toast(`${n} will be here`); else ensure().then(ok => ok && go('rsvp')); } });
-  scene.setTheme(ev); if (S) render(); scene.setSheet($('#flow').open); window.__scene = scene;
+  scene.setTheme(theme(ev)); if (S) render(); scene.setSheet($('#flow').open); window.__scene = scene;
 }).catch(e => { console.error('3D table unavailable', e); });
 addEventListener('scroll', () => { scene?.setScroll(Math.min(1, scrollY / innerHeight)); $('header').classList.toggle('solid', tab !== 'plan' || scrollY > 40); }, { passive: true });
 // pick up what the rest of the family did, unless someone is mid-form
