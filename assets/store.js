@@ -1,0 +1,10 @@
+// Talks to the family database. The key below is the public browser key: on its own it opens nothing, every call also needs the family code.
+export const PREVIEW = false;
+const URL_ = 'https://c--98128903-1da0-43db-9592-a2fa08841163-prod.lovable.cloud', KEY = 'sb_publishable_NBUbIwjzsYq83cotOFx-Yw_fK2F2K0p';
+export async function call(code, action, p) {
+  let r; try { r = await fetch(`${URL_}/rest/v1/rpc/family_api`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ code, action, p }) }); }
+  catch { throw new Error('No connection. Check your signal and try again.'); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(j?.code === 'P0001' ? j.message : 'That did not go through. Try again in a minute.');
+  return j;
+}

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Brow Family Events</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Thanksgiving and Christmas 2027. Save your seats, pick a dish and join the gift exchange.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#f4b52e">
+<meta property="og:title" content="There's a chair with your name on it">
+<meta property="og:description" content="Brow family Thanksgiving and Christmas 2027. Save your seats and pick a dish.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://browindustries.github.io/brow-family-events/assets/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<link rel="preload" href="assets/fonts/caprasimo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body data-event="thanksgiving" class="locked">
+<a class="skip" href="#main">Skip to the plan</a>
+<header>
+  <a class="mark" href="#top">Brow Family</a>
+  <div class="switch" role="group" aria-label="Choose a holiday">
+    <button data-ev="thanksgiving" aria-pressed="true">Thanksgiving</button>
+    <button data-ev="christmas" aria-pressed="false">Christmas</button>
+  </div>
+  <button class="who" id="who" hidden></button>
+</header>
+
+<section class="hero" id="top">
+  <canvas id="table" role="img" aria-label="A long family table set outside by a red barn, with one chair for every household"></canvas>
+  <div class="pitch">
+    <h1>There's a chair with your name on it.</h1>
+    <p class="date" id="heroDate"></p>
+    <form id="gate">
+      <label for="code">Family code</label>
+      <div class="join"><input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required><button class="cta">Come on in</button></div>
+      <p class="err" role="alert"></p>
+    </form>
+    <div id="heroGo"></div>
+  </div>
+</section>
+
+<main id="main" hidden>
+  <section id="steps" class="steps" aria-label="Your list"></section>
+  <section id="rsvp" class="band"></section>
+  <section id="day" class="band alt"></section>
+  <section id="menu" class="band"></section>
+  <section id="gifts" class="band deep"></section>
+  <section id="fund" class="band"></section>
+  <section id="cards" class="band alt"></section>
+  <section id="share" class="band deep"></section>
+  <section id="organizer" class="band" hidden></section>
+</main>
+<footer><span class="mark">Brow Family</span><button class="link" id="signout" hidden>Sign out on this device</button></footer>
+
+<nav id="next" hidden></nav>
+<dialog id="whoBox"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript><p style="padding:24px">This page needs JavaScript turned on.</p></noscript>
+<script type="module" src="assets/app.js"></script>
+</body>
+</html>
