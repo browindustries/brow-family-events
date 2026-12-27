@@ -119,9 +119,9 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
   barn.position.set(-7.6, 0, -23); barn.rotation.y = .35; barn.scale.setScalar(1.25); scene.add(barn);
 
   // string lights
-  const bulbs = [], leftLights = new T.Group(); scene.add(leftLights); const bulbG = new T.SphereGeometry(.13, 12, 10), off = new T.Color('#fff6da'), lit = new T.Color('#ffcf3a');
+  const bulbs = [], leftLights = new T.Group(), rightLights = new T.Group(); scene.add(leftLights, rightLights); const bulbG = new T.SphereGeometry(.13, 12, 10), off = new T.Color('#fff6da'), lit = new T.Color('#ffcf3a');
   for (const s of [-1, 1]) {
-    const to = s < 0 ? leftLights : scene, x = s * 3.9, zs = [4.6, -2.2, -9, -15.8]; zs.forEach(z => to.add(mesh(new T.CylinderGeometry(.07, .09, 5.2, 8), '#7a4a25', x, 2.6, z)));
+    const to = s < 0 ? leftLights : rightLights, x = s * 3.9, zs = [4.6, -2.2, -9, -15.8]; zs.forEach(z => to.add(mesh(new T.CylinderGeometry(.07, .09, 5.2, 8), '#7a4a25', x, 2.6, z)));
     for (let k = 0; k < 3; k++) { const pts = []; for (let i = 0; i <= 8; i++) { const u = i / 8; pts.push(new T.Vector3(x, 5.15 - Math.sin(u * Math.PI) * .95, T.MathUtils.lerp(zs[k], zs[k + 1], u))); } to.add(new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 24, .02, 5), mat('#3a0d1c'))); pts.slice(1, -1).forEach(p => { const b = new T.Mesh(bulbG, new T.MeshBasicMaterial({ color: off })); b.position.copy(p); b.position.y -= .15; to.add(b); bulbs.push(b); }); }
   }
 
@@ -140,13 +140,13 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
     mix = still ? goal : mix + Math.sign(goal - mix) * Math.min(Math.abs(goal - mix), dt * 1.5);
     bg.lerpColors(cA, cB, mix); scene.fog.color.copy(bg); hemi.groundColor.lerpColors(bA, bB, mix); roofM.color.set(mix > .5 ? '#ffffff' : '#5b2a35'); const k = mix > .5 ? CH : TH;
     if (topMat.map !== cloth[k]) { topMat.map = cloth[k]; skirtMat.map = skirtMats[k]; sideMat.map = sideMaps[k]; }
-    for (const p of props) { const on = p.theme === theme; p.t = still ? +on : T.MathUtils.clamp(p.t + (on ? dt * 1.4 : -dt * 2.4), on ? -p.d : 0, 1); if (on && p.t === 0 && !still) p.t = -p.d; p.obj.visible = p.t > 0 && !(wide && p.left) && !(p.table && p.z < Z0 - len + 1); p.obj.scale.setScalar(p.obj.userData.s * pop(p.t) * (p.table && close ? .62 : 1)); }
+    for (const p of props) { const on = p.theme === theme; p.t = still ? +on : T.MathUtils.clamp(p.t + (on ? dt * 1.4 : -dt * 2.4), on ? -p.d : 0, 1); if (on && p.t === 0 && !still) p.t = -p.d; p.obj.visible = p.t > 0 && !(close && !wide && H > W && p.z < -10) && !(wide && p.left) && !(p.table && p.z < Z0 - len + 1); p.obj.scale.setScalar(p.obj.userData.s * pop(p.t) * (p.table && close ? .62 : 1)); }
     let filled = 0, moving = mix !== goal || settle > 0; if (settle > 0) settle--; for (const p of props) if (p.t !== +(p.theme === theme)) { moving = true; break; }
     seats.forEach((s, i) => {
       if (s.goal) filled++; if (s.delay > 0 && !still) s.delay -= dt; else { const to = (v, g, k) => still ? g : v + Math.sign(g - v) * Math.min(Math.abs(g - v), step * k); if (s.a !== s.on || s.t !== s.goal) moving = true; s.a = to(s.a, s.on, 2.6); s.t = to(s.t, s.goal, 1.6); }
       const a = pop(s.a), e = pop(s.t), k2 = Math.min(1, Math.max(0, s.t)), no = s.info?.state === 'no';
       s.chair.visible = s.a > 0; s.chair.scale.setScalar(a); s.chair.position.set(s.side * T.MathUtils.lerp(2.75, 2.12, k2), s.t > 0 && s.t < 1 ? Math.sin(s.t * Math.PI) * .35 : 0, 0);
-      const cm = s.chair.material; if (cm.transparent !== no) { cm.transparent = no; cm.needsUpdate = true; } cm.opacity = no ? .32 : 1; s.chair.castShadow = !no;
+      const cm = s.chair.material; if (cm.transparent !== no) { cm.transparent = no; cm.needsUpdate = true; } cm.opacity = no ? .5 : 1; s.chair.castShadow = !no;
       cm.color.lerpColors(no ? pc2.set('#ffffff') : bareC, s.col, k2); s.inner.material.color.lerpColors(pc.set('#fff'), s.col, k2); s.cup.material.color.lerpColors(pc.set('#fff'), s.col, k2);
       s.plate.visible = s.inner.visible = s.cup.visible = s.a > 0 && !no; s.card.visible = s.a > 0 && !!s.info?.name; s.card.scale.setScalar(a); s.card.material.transparent = no; s.card.material.opacity = no ? .6 : 1;
       s.candle.visible = s.t > 0; s.candle.scale.setScalar(e); if (!still) s.flame.scale.set(1, 1 + Math.sin(clock * 9 + i * 2) * .12, 1);
@@ -158,14 +158,15 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
     if (moving) sun.shadow.needsUpdate = true;
     cx += (px - cx) * Math.min(1, dt * 3); cy += (py - cy) * Math.min(1, dt * 3);
     if (sheet !== sheetGoal) { sheet = still ? sheetGoal : sheet + Math.sign(sheetGoal - sheet) * Math.min(Math.abs(sheetGoal - sheet), dt * 2.4); offset(); }
-    const tall = H > W, s = scroll; const back = close ? Math.max(0, len - 7) * (tall ? .62 : .3) : 0; // longer table, camera steps back so every chair stays in view
+    const tall = H > W, s = scroll; const calm = close && tall; leftLights.visible = !wide && !calm; rightLights.visible = !calm; barn.visible = !calm; // keep the sky clear behind the words on a phone
+    const back = close ? Math.max(0, len - 7) * (tall ? 1 : .3) : 0; // longer table, camera steps back so every chair stays in view
     if (close) { cam.position.set(cx * 1.2 + (tall ? 0 : -1.2), (tall ? 11.5 : 7.8) + back * .8 - s * 1.6 - cy * .5, (tall ? 14.5 : 12) + back * .5 - s * 6); look.set(cx * .3, tall ? .6 : 1.2, (tall ? 1.6 : -.6) - back * .5 - s * 4); }
     else { cam.position.set(cx * 1.4 + (tall ? 0 : -1.4), (tall ? 8.6 : 5.6) - s * 1.6 - cy * .5, (tall ? 17.5 : 12.4) - s * 9); look.set(cx * .3, tall ? 1.4 : 1.7, (tall ? -2 : -3.5) - s * 5); } cam.lookAt(look);
   }
-  function offset() { const e = sheet * sheet * (3 - 2 * sheet); cam.setViewOffset(W, H, wide ? -W * .2 : 0, H > W ? H * (close ? -.075 + e * .3 : -.16 + e * .44) : 0, W, H); }
+  function offset() { const e = sheet * sheet * (3 - 2 * sheet); cam.setViewOffset(W, H, wide ? -W * .2 : 0, H > W ? H * (close ? -.1 + e * .325 : -.16 + e * .44) : 0, W, H); }
   function frame(now) { raf = 0; if (W < 900 && now - last < 30 && !still) { raf = requestAnimationFrame(frame); return; } const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; pose(dt); renderer.render(scene, cam); if (visible && !still) raf = requestAnimationFrame(frame); }
   const kick = () => { if (!raf && visible) raf = requestAnimationFrame(frame); };
-  function resize() { W = canvas.clientWidth || 1; H = canvas.clientHeight || 1; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.6)); renderer.setSize(W, H, false); cam.aspect = W / H; cam.fov = H > W ? 40 : 38; wide = W >= 900; leftLights.visible = !wide; tree.userData.s = H > W ? .78 : 1.45; barn.position.set(H > W ? -9.5 : -7.6, 0, H > W ? -27 : -23); barn.scale.setScalar(H > W ? .9 : 1.25); offset(); cam.updateProjectionMatrix(); settle = 6; kick(); }
+  function resize() { W = canvas.clientWidth || 1; H = canvas.clientHeight || 1; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.6)); renderer.setSize(W, H, false); cam.aspect = W / H; cam.fov = H > W ? 40 : 38; wide = W >= 900;  tree.userData.s = H > W ? .78 : 1.45; barn.position.set(H > W ? -9.5 : -7.6, 0, H > W ? -27 : -23); barn.scale.setScalar(H > W ? .9 : 1.25); offset(); cam.updateProjectionMatrix(); settle = 6; kick(); }
   const ro = new ResizeObserver(resize); ro.observe(canvas);
   const io = new IntersectionObserver(e => { visible = e[0].isIntersecting && !document.hidden; if (visible) kick(); }); io.observe(canvas);
   document.addEventListener('visibilitychange', () => { visible = !document.hidden && canvas.getBoundingClientRect().bottom > 0; if (visible) { last = performance.now(); kick(); } });

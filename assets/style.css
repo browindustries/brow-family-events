@@ -229,3 +229,5 @@ body:not(.locked) .pitch h1{font-size:clamp(2.3rem,9.6vw,4.6rem)}
 .famctl{display:flex;align-items:center;gap:12px;flex:none}.famctl select{min-height:44px;width:auto;padding:6px 10px}
 @media(max-width:520px){#o5 .items li{display:grid}.famctl{justify-content:space-between}}
 .key b{flex-basis:100%}@media(max-width:620px){.key{gap:4px 13px;font-size:.98rem;margin-top:8px}}
+.switch{background:var(--ground)}
+#noCode{background:var(--ground);padding:0 12px;margin-left:-12px;border-radius:10px}
