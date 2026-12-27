@@ -33,20 +33,10 @@ create unique index if not exists gifts_event_name on fam.gifts(event, lower(nam
 create table if not exists fam.secrets(k text primary key, v text not null);
 alter table fam.outbox drop constraint if exists outbox_channel_check;
 alter table fam.outbox add constraint outbox_channel_check check (channel in ('email','sms','discord'));
+create table if not exists fam.feed(topic text primary key, ev text, st0 text, st1 text, line text, first timestamptz not null default now(), at timestamptz not null default now());
+alter table fam.feed enable row level security;
+alter table fam.secrets enable row level security;
 set check_function_bodies = off;
-
-CREATE OR REPLACE FUNCTION fam.announce(h uuid, ev text)
- RETURNS void
- LANGUAGE plpgsql
- SET search_path TO ''
-AS $function$
-declare r record; nm text; a int; t int;
-begin
-  select * into r from fam.rsvps q where q.hh=h and q.event=ev; if r.hh is null then return; end if;
-  select name into nm from fam.households where id=h; select count(*) into a from fam.rsvps q where q.event=ev; select count(*) into t from fam.households;
-  delete from fam.outbox where key like 'dc:rsvp:'||ev||':'||h||':%' and status='queued';
-  perform fam.discord('rsvp:'||ev||':'||h||':'||r.status, case r.status when 'yes' then '**'||nm||'**: coming to '||fam.pretty(ev)||case when r.adults+r.kids>0 then '. '||(r.adults+r.kids)||case when r.adults+r.kids=1 then ' person.' else ' people.' end else '.' end when 'maybe' then '**'||nm||'**: maybe for '||fam.pretty(ev)||'.' else '**'||nm||'**: can''t make '||fam.pretty(ev)||'. Their chair is leaned up.' end||' '||fam.heads(ev)||' coming so far.',null,false,'2 minutes');
-end $function$;
 
 CREATE OR REPLACE FUNCTION fam.assign(h uuid, ev text)
  RETURNS void
@@ -93,7 +83,7 @@ CREATE OR REPLACE FUNCTION fam.discord(k text, msg text, pth text DEFAULT NULL::
  RETURNS void
  LANGUAGE sql
  SET search_path TO ''
-AS $function$ insert into fam.outbox(key,channel,subject,body,label,path,send_after) select 'dc:'||k,'discord',case when ping then 'everyone' end,left(msg,1500),case when pth is not null then 'link' end,pth,now()+wait where exists(select 1 from fam.secrets s where s.k='discord') on conflict (key) do nothing $function$;
+AS $function$ insert into fam.outbox(key,channel,subject,body,label,path,send_after) select 'dc:'||k,'discord',case when ping then 'everyone' end,left(msg,1850),case when pth is not null then 'link' end,pth,now()+wait where exists(select 1 from fam.secrets s where s.k='discord') on conflict (key) do nothing $function$;
 
 CREATE OR REPLACE FUNCTION fam.fill(ev text)
  RETURNS void
@@ -104,6 +94,29 @@ declare s jsonb; f int; n int;
 begin
   select v into s from fam.settings where k=ev; f := coalesce((s->>'fill')::int,3); n := (s->>'date')::date-(now() at time zone 'America/Indiana/Indianapolis')::date;
   if f=0 or n<0 or n>f or fam.hidden(ev,'menu') then return; end if; perform fam.share_rest(ev);
+end $function$;
+
+CREATE OR REPLACE FUNCTION fam.flush()
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare msg text; e record; s text; w text; tot numeric; goal numeric; top jsonb;
+begin
+  if not exists(select 1 from fam.feed having max(at)<now()-interval '75 seconds' or min(first)<now()-interval '6 minutes') then return; end if;
+  with gone as (delete from fam.feed where topic in (select topic from fam.feed order by first limit 25 for update skip locked) returning *)
+  select jsonb_agg(to_jsonb(gone) order by gone.first, gone.topic) into top from gone where st0 is distinct from st1;
+  if top is null then return; end if;
+  for e in select x->>'ev' ev, string_agg('- '||(x->>'line'),E'\n' order by n) ls, bool_or(x->>'topic' like 'rsvp:%') r, bool_or(x->>'topic' ~ '^(pledges|fund_items):') m from jsonb_array_elements(top) with ordinality q(x,n) group by x->>'ev' order by min((select z.v->>'date' from fam.settings z where z.k=q.x->>'ev')) nulls last loop
+    s := e.ls;
+    if e.ev is not null then
+      s := '**'||fam.pretty(e.ev)||E'**\n'||s;
+      if e.r then select case when count(*)>6 then count(*)||' families' else string_agg(h.name,', ' order by h.created_at) end into w from fam.households h where not exists(select 1 from fam.rsvps r where r.hh=h.id and r.event=e.ev); s := s||E'\n'||fam.heads(e.ev)||' coming so far.'||coalesce(' Still waiting on '||w||'.',' Everyone has answered.'); end if;
+      if e.m then select sum(amount) into tot from fam.pledges where event=e.ev; select sum(cost) into goal from fam.fund_items where event=e.ev; if goal>0 then s := s||E'\n$'||trim(to_char(coalesce(tot,0),'FM999990.##'),'.')||' of $'||trim(to_char(goal,'FM999990.##'),'.')||' covered.'; end if; end if;
+    end if;
+    msg := concat_ws(E'\n\n',msg,s);
+  end loop;
+  perform fam.discord('feed:'||(extract(epoch from clock_timestamp())*1000)::bigint,msg,'');
 end $function$;
 
 CREATE OR REPLACE FUNCTION fam.heads(ev text)
@@ -169,6 +182,14 @@ begin
     perform fam.discord('nag:'||ev||':'||n,'**'||fam.pretty(ev)||case when n=1 then ' is tomorrow.**' else ', '||n||' days left.**' end||E'\n'||fam.heads(ev)||' coming so far.'||coalesce(E'\nStill waiting on: '||waiting||'. Yes, no or maybe. All three are fine. Silence is not.',E'\nEveryone has answered.')||case when not fam.hidden(ev,'menu') and open_d is not null then E'\nFood nobody has: '||open_d||'.' else '' end,'rsvp',n in (7,3,1)); end if;
 end $function$;
 
+CREATE OR REPLACE FUNCTION fam.note(t text, e text, a text, b text, l text)
+ RETURNS void
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$
+ insert into fam.feed(topic,ev,st0,st1,line) select t,e,a,b,l where l is not null and a is distinct from b and coalesce(current_setting('fam.quiet',true),'')<>'1' and exists(select 1 from fam.secrets s where s.k='discord')
+ on conflict (topic) do update set st1=excluded.st1, line=excluded.line, at=now() $function$;
+
 CREATE OR REPLACE FUNCTION fam.pretty(ev text)
  RETURNS text
  LANGUAGE sql
@@ -185,7 +206,6 @@ begin
   if exists(select 1 from fam.rsvps r where r.hh=h and r.event=ev and r.status='no') then
     delete from fam.dishes where hh=h and event=ev and extra; update fam.dishes set hh=null where hh=h and event=ev; update fam.rooms set guest=null where guest=h and event=ev; perform fam.fill(ev);
   end if;
-  perform fam.announce(h,ev);
 end $function$;
 
 CREATE OR REPLACE FUNCTION fam.share_rest(ev text)
@@ -196,10 +216,12 @@ AS $function$
 declare g record; h record; c int := 0; t text; stamp text := (extract(epoch from clock_timestamp())*1000)::bigint::text; got uuid[] := '{}'; w uuid; said text;
 begin
   if not exists(select 1 from fam.rsvps where event=ev and status='yes') then return 0; end if;
+  perform set_config('fam.quiet','1',true);
   for g in select d.id from fam.dishes d where d.event=ev and d.hh is null order by d.pos for update loop
     select q.hh into w from fam.rsvps q where q.event=ev and q.status='yes' order by (select count(*) from fam.dishes z where z.hh=q.hh and z.event=ev)::numeric/greatest(q.adults,1), q.adults desc, q.hh limit 1;
     update fam.dishes set hh=w where id=g.id; c := c+1; if not w = any(got) then got := got||w; end if;
   end loop;
+  perform set_config('fam.quiet','',true);
   if c=0 then return 0; end if;
   for h in select x.id,x.name from fam.households x where x.id=any(got) order by x.created_at loop
     select string_agg(d.name,', ' order by d.pos) into t from fam.dishes d where d.hh=h.id and d.event=ev; said := concat_ws(E'\n',said,'**'||h.name||'**: '||t);
@@ -221,6 +243,56 @@ CREATE OR REPLACE FUNCTION fam.title(ev text)
  STABLE
  SET search_path TO ''
 AS $function$ select coalesce(v->>'title',initcap(ev)) from fam.settings where k=ev $function$;
+
+CREATE OR REPLACE FUNCTION fam.watch()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+declare o jsonb := case when tg_op<>'INSERT' then to_jsonb(old) end; w jsonb := case when tg_op<>'DELETE' then to_jsonb(new) end; x jsonb := coalesce(w,o); e text := x->>'event'; id text := x->>'id'; n text := fam.who((x->>'hh')::uuid); a text; b text; l text; tot numeric; goal numeric;
+begin
+  if tg_table_name='rsvps' then
+    a := concat_ws('/',o->>'status',o->>'adults',o->>'kids',o->>'need_bed'); b := concat_ws('/',w->>'status',w->>'adults',w->>'kids',w->>'need_bed');
+    l := n||case when w is null then ' took back their answer.' when w->>'status'='no' then ' can''t come. Their chair is leaned up.' else case w->>'status' when 'yes' then ' is coming' else ' is a maybe' end||case when new.adults+new.kids>0 then ', '||(new.adults+new.kids)||case when new.adults+new.kids=1 then ' person' else ' people' end else '' end||case when new.need_bed then '. They need a place to stay' else '' end||'.' end;
+    perform fam.note('rsvp:'||e||':'||(x->>'hh'),e,nullif(a,''),nullif(b,''),l);
+  elsif tg_table_name='dishes' then
+    l := case when w is null then x->>'name'||' came off the food list.' when n is not null then n||' is bringing '||(w->>'name')||'.' when o is null then 'Food needed: '||(w->>'name')||'.' when o->>'hh' is not null then 'Open again: '||(w->>'name')||'.' else (o->>'name')||' is now '||(w->>'name')||'.' end;
+    perform fam.note('dish:'||id,e,o->>'name'||'/'||coalesce(o->>'hh',''),w->>'name'||'/'||coalesce(w->>'hh',''),l);
+  elsif tg_table_name in ('pledges','fund_items') then
+    if tg_table_name='pledges' then
+      l := n||case when w is null then ' took back a pledge.' when (w->>'received')::bool and not coalesce((o->>'received')::bool,false) then ' paid their share. Thank you!' when o is null then ' chipped in. Thank you!' else ' changed what they are chipping in.' end; a := o->>'amount'||'/'||(o->>'received'); b := w->>'amount'||'/'||(w->>'received');
+    else l := case when w is null then x->>'name'||' is off the cost list.' else 'Cost to cover: '||(w->>'name')||', $'||trim(to_char(new.cost,'FM999990.##'),'.')||'.' end; a := o->>'name'||'/'||(o->>'cost'); b := w->>'name'||'/'||(w->>'cost'); end if;
+    perform fam.note(tg_table_name||':'||id,e,a,b,l);
+  elsif tg_table_name='rooms' then
+    l := case when w is null then n||' took down a room.' when w->>'guest' is not null then fam.who((w->>'guest')::uuid)||' is staying with '||n||'.' when o->>'guest' is not null then 'A room with '||n||' is open again.' else n||' has a room to share. Sleeps '||(w->>'sleeps')||coalesce(', '||nullif(w->>'area',''),'')||'.' end;
+    perform fam.note('room:'||id,e,case when o is not null then 'r'||coalesce(o->>'guest','') end,case when w is not null then 'r'||coalesce(w->>'guest','') end,l);
+  elsif tg_table_name='gifts' then
+    if tg_op='UPDATE' then
+      if (o->>'gives_to' is null) <> (w->>'gives_to' is null) then perform fam.note('draw:'||e,e,case when o->>'gives_to' is null then '0' else '1' end,case when w->>'gives_to' is null then '0' else '1' end,case when w->>'gives_to' is null then 'The gift draw was undone. Names go back in the hat.' else 'Names are drawn for the gift exchange. Go see who you have.' end); end if;
+    else perform fam.note('gift:'||id,e,o->>'name',w->>'name',case when w is null then x->>'name'||' is out of the gift exchange.' else (w->>'name')||' is in the hat for the gift exchange.' end); end if;
+  elsif tg_table_name='kids' then perform fam.note('kid:'||id,null,o->>'name',w->>'name',case when w is null then x->>'name'||' came off the birthday list.' else (w->>'name')||' is on the birthday card list.' end);
+  elsif tg_table_name='cards' then select k.name into a from fam.kids k where k.id=(x->>'kid')::uuid; perform fam.note('card:'||(x->>'kid')||':'||(x->>'hh')||':'||(x->>'year'),null,case when o is not null then '1' end,case when w is not null then '1' end,case when w is null then null else n||' sent '||a||' a birthday card.' end);
+  elsif tg_table_name='households' then perform fam.note('chair:'||id,null,o->>'name',w->>'name',case when w is null then 'The chair for '||(o->>'name')||' was taken away.' when o is null then 'New chair at the table: **'||(w->>'name')||'**.' else (o->>'name')||' is now **'||(w->>'name')||'**.' end);
+  elsif tg_table_name='settings' then
+    if new.k in ('christmas2026','thanksgiving','christmas') then e := new.k;
+      if (new.v->>'date')::date < current_date then return null; end if;
+      perform fam.note('host:'||e,e,coalesce(old.v->>'host',''),coalesce(new.v->>'host',''),'Hosted at: '||coalesce(nullif(new.v->>'host',''),'to be decided')||'.');
+      perform fam.note('notes:'||e,e,coalesce(old.v->>'notes',''),coalesce(new.v->>'notes',''),case when coalesce(new.v->>'notes','')='' then 'Parking notes were cleared.' else 'Parking and arrival: '||left(new.v->>'notes',400) end);
+      perform fam.note('plan:'||e,e,coalesce(old.v->>'plan',''),coalesce(new.v->>'plan',''),case when coalesce(new.v->>'plan','')='' then 'The schedule was cleared.' else 'New schedule:'||E'\n> '||replace(left(new.v->>'plan',700),E'\n',E'\n> ') end);
+      perform fam.note('food:'||e,e,coalesce(old.v->>'food','pick'),coalesce(new.v->>'food','pick'),case when new.v->>'food'='auto' then 'Food now gets assigned when you RSVP.' else 'Pick your own dish from the food list.' end);
+      perform fam.note('fill:'||e,e,coalesce(old.v->>'fill','3'),coalesce(new.v->>'fill','3'),case when new.v->>'fill'='0' then 'Unclaimed food will stay open.' else 'Unclaimed food gets handed out '||to_char((new.v->>'date')::date-(new.v->>'fill')::int,'FMDay, FMMonth FMDD')||'.' end);
+    elsif new.k='gift' then perform fam.note('budget',null,coalesce(old.v->>'budget',''),coalesce(new.v->>'budget',''),case when nullif(new.v->>'budget','') is null then 'The gift spending target was removed.' else 'Gift spending target: about $'||(new.v->>'budget')||'.' end); end if;
+  end if;
+  return null;
+exception when others then return null; -- a post must never stop somebody's answer from saving
+end $function$;
+
+CREATE OR REPLACE FUNCTION fam.who(h uuid)
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$ select '**'||name||'**' from fam.households where id=h $function$;
 
 CREATE OR REPLACE FUNCTION public.family_api(code text, action text, p jsonb DEFAULT '{}'::jsonb)
  RETURNS jsonb
@@ -444,6 +516,7 @@ CREATE OR REPLACE FUNCTION public.family_outbox_take(n integer DEFAULT 20)
 AS $function$
 declare r jsonb; e int; t int; d int;
 begin
+  begin perform fam.flush(); exception when others then null; end; -- a bad post must not hold up emails
   select 250-count(*) filter (where channel='email'), 100-count(*) filter (where channel='sms'), 60-count(*) filter (where channel='discord') into e,t,d from fam.outbox where taken_at > now()-interval '24 hours';
   with pick as (select id from (select o.id,o.channel,row_number() over (partition by o.channel order by o.created_at) rn from fam.outbox o where o.send_after<=now() and o.tries<3 and (o.status='queued' or (o.status='sending' and o.taken_at<now()-interval '10 minutes'))) q where rn <= least(n, case channel when 'email' then e when 'sms' then t else d end)),
   up as (update fam.outbox o set status='sending',tries=tries+1,taken_at=now() from pick where o.id=pick.id returning o.*)
@@ -493,6 +566,7 @@ begin
   select count(*) into before from fam.outbox;
   foreach ev in array array['christmas2026','thanksgiving','christmas'] loop
     select v into s from fam.settings where k=ev; d := (s->>'date')::date; n := d-today; perform fam.fill(ev); perform fam.nag(ev,n);
+    if n=0 then perform fam.discord('today:'||ev,'**'||fam.title(ev)||' is today!**'||coalesce(E'\nDoors open at '||to_char((nullif(s->>'start',''))::time,'FMHH12:MI AM')||'.','')||coalesce(E'\n'||nullif(s->>'address',''),'')||E'\n'||fam.heads(ev)||' coming.','day',true); end if;
     for h in select x.*, r.status, r.adults, r.kids, r.need_bed from fam.households x left join fam.rsvps r on r.hh=x.id and r.event=ev loop
       if h.status is null and n in (60,30,14,7) and not (n < 22 and coalesce(s->>'nag','gentle') = 'relentless') then
         perform fam.mail(h.id,'nudge:'||ev||':'||n||':'||h.id,'Are you coming to '||fam.title(ev)||'?',fam.pretty(ev)||E' is getting close and your chair is still empty.\n\nIt takes about a minute to answer.','Save our seats','rsvp');
@@ -512,7 +586,7 @@ begin
   end loop;
   for c in select * from fam.kids loop
     y := extract(year from today)::int; bd := (make_date(y,1,1)+make_interval(months=>c.month-1,days=>c.day-1))::date; if bd<today then y:=y+1; bd := (make_date(y,1,1)+make_interval(months=>c.month-1,days=>c.day-1))::date; end if;
-    if bd-today=12 then for h in select x.* from fam.households x where x.id<>c.hh and not exists(select 1 from fam.cards q where q.kid=c.id and q.hh=x.id and q.year=y) loop
+    if bd-today=12 then perform fam.discord('bday:'||c.id||':'||y,c.name||' has a birthday on '||to_char(bd,'FMMonth FMDD')||'. Get a card in the mail by '||to_char(bd-7,'FMMonth FMDD')||'.','cards'); for h in select x.* from fam.households x where x.id<>c.hh and not exists(select 1 from fam.cards q where q.kid=c.id and q.hh=x.id and q.year=y) loop
       perform fam.mail(h.id,'bday:'||c.id||':'||y||':'||h.id,c.name||' has a birthday coming up',c.name||' turns another year older on '||to_char(bd,'FMMonth FMDD')||'. Get a card in the mail by '||to_char(bd-7,'FMMonth FMDD')||'.'||coalesce(E'\n\n'||(select o.name||E'\n'||o.mailing from fam.households o where o.id=c.hh and o.mailing is not null),''),'Add our link to the chain','cards'); end loop; end if;
   end loop;
   return (select count(*) from fam.outbox)-before;
@@ -540,6 +614,27 @@ begin
   end if;
   return '{"ok":true}';
 end $function$;
+
+drop trigger if exists watch on fam.rsvps;
+create trigger watch after insert or update or delete on fam.rsvps for each row execute function fam.watch();
+drop trigger if exists watch on fam.dishes;
+create trigger watch after insert or update or delete on fam.dishes for each row execute function fam.watch();
+drop trigger if exists watch on fam.pledges;
+create trigger watch after insert or update or delete on fam.pledges for each row execute function fam.watch();
+drop trigger if exists watch on fam.fund_items;
+create trigger watch after insert or update or delete on fam.fund_items for each row execute function fam.watch();
+drop trigger if exists watch on fam.rooms;
+create trigger watch after insert or update or delete on fam.rooms for each row execute function fam.watch();
+drop trigger if exists watch on fam.gifts;
+create trigger watch after insert or update or delete on fam.gifts for each row execute function fam.watch();
+drop trigger if exists watch on fam.kids;
+create trigger watch after insert or update or delete on fam.kids for each row execute function fam.watch();
+drop trigger if exists watch on fam.cards;
+create trigger watch after insert or update or delete on fam.cards for each row execute function fam.watch();
+drop trigger if exists watch on fam.households;
+create trigger watch after insert or update or delete on fam.households for each row execute function fam.watch();
+drop trigger if exists watch on fam.settings;
+create trigger watch after update on fam.settings for each row execute function fam.watch();
 
 -- only family_api is reachable from the site, the rest belongs to the server
 revoke all on all functions in schema fam from public;
