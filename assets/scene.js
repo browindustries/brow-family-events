@@ -1,4 +1,4 @@
-// The family table. One chair per household: bare wood until they RSVP, then painted, pulled in, candle lit, name on a place card.
+// The family table. Every chair is a family: plain wood until they answer, painted and pulled in when they are coming, faded when they can't.
 import * as T from './three/three.min.js';
 
 const SEATS = 24, GAP = 1.5, TABLE_W = 3, TOP = 1.5;
@@ -43,7 +43,7 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
   const scene = new T.Scene(), cam = new T.PerspectiveCamera(42, 1, .1, 140);
   const bg = new T.Color(THEMES.thanksgiving.ground); scene.background = bg; scene.fog = new T.Fog(bg, 22, 62);
   const hemi = new T.HemisphereLight('#fff', '#c67a1e', 2.1), sun = new T.DirectionalLight('#fff', 2.4);
-  sun.position.set(-9, 15, 9); sun.target.position.set(0, 0, -6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 5; sun.shadow.normalBias = .04;
+  sun.position.set(-9, 15, 9); sun.target.position.set(0, 0, -6); sun.castShadow = true; sun.shadow.mapSize.setScalar(innerWidth < 900 ? 1024 : 2048); sun.shadow.autoUpdate = false; sun.shadow.radius = 5; sun.shadow.normalBias = .04;
   Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 17, bottom: -17, near: 1, far: 50 }); scene.add(hemi, sun, sun.target);
   const floor = new T.Mesh(new T.PlaneGeometry(200, 200), new T.ShadowMaterial({ opacity: .2, color: '#3a0d1c' })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
 
@@ -52,14 +52,17 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
   const cloth = { thanksgiving: gingham(THEMES.thanksgiving.check), christmas: gingham(THEMES.christmas.check) };
   for (const k in cloth) cloth[k].repeat.set(TABLE_W / .75, L / .75);
   const topMat = mat('#fff', { map: cloth.thanksgiving });
-  const top = mesh(new T.BoxGeometry(TABLE_W, .1, L), topMat, 0, TOP, midZ); scene.add(top);
+  const sides = [], legs = [], top = mesh(new T.BoxGeometry(TABLE_W, .1, L), topMat, 0, TOP, midZ); scene.add(top);
   const skirtMat = mat('#fff', { map: gingham(THEMES.thanksgiving.check) }), skirtMats = { thanksgiving: skirtMat.map, christmas: gingham(THEMES.christmas.check) };
   for (const k in skirtMats) skirtMats[k].repeat.set(TABLE_W / .75, .7);
   scene.add(mesh(new T.BoxGeometry(TABLE_W, .5, .04), skirtMat, 0, TOP - .25, Z0));
   const sideMaps = {}; for (const k in cloth) { sideMaps[k] = cloth[k].clone(); sideMaps[k].repeat.set(L / .75, .7); }
   const sideMat = mat('#fff', { map: sideMaps.thanksgiving });
-  for (const s of [-1, 1]) { const m = mesh(new T.PlaneGeometry(L, .5), sideMat, s * TABLE_W / 2, TOP - .25, midZ); m.rotation.y = s * Math.PI / 2; m.material.side = T.DoubleSide; scene.add(m); }
-  for (const x of [-1.2, 1.2]) for (const z of [Z0 - .5, midZ, Z0 - L + .5]) scene.add(mesh(new T.BoxGeometry(.16, TOP, .16), '#7a4a25', x, TOP / 2, z));
+  for (const s of [-1, 1]) { const m = mesh(new T.PlaneGeometry(L, .5), sideMat, s * TABLE_W / 2, TOP - .25, midZ); m.rotation.y = s * Math.PI / 2; m.material.side = T.DoubleSide; sides.push(m); scene.add(m); }
+  for (const x of [-1.2, 1.2]) for (const f of [0, .5, 1]) { const l = mesh(new T.BoxGeometry(.16, TOP, .16), '#7a4a25', x, TOP / 2, 0); l.userData.f = f; legs.push(l); scene.add(l); }
+  let len = L;
+  function setRows(n) { len = Math.min(L, n * GAP + 1); const k = len / L; top.scale.z = k; top.position.z = Z0 - len / 2; sides.forEach(m => { m.scale.x = k; m.position.z = Z0 - len / 2; }); for (const t in cloth) { cloth[t].repeat.y = len / .75; sideMaps[t].repeat.x = len / .75; } legs.forEach(l => { l.position.z = Z0 - .5 - l.userData.f * (len - 1); }); }
+  setRows(SEATS / 2);
 
   // seats
   const cg = chairGeo(), plateG = new T.CylinderGeometry(.42, .3, .06, 32), innerG = new T.CylinderGeometry(.29, .29, .065, 32), cupG = new T.CylinderGeometry(.12, .09, .26, 18), cardG = new T.PlaneGeometry(1.05, .427), candleG = new T.CylinderGeometry(.055, .055, .5, 12), flameG = new T.SphereGeometry(.06, 10, 8).scale(1, 1.9, 1);
@@ -72,12 +75,12 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
     const card = mesh(cardG, mat('#fff', { side: T.DoubleSide }), side * .92, y + .2, .5); card.rotation.set(-.35, -side * .12, 0);
     const candle = new T.Group(); candle.position.set(side * .42, y, .1); candle.add(mesh(candleG, '#fffaf0', 0, .25, 0)); const flame = new T.Group(); flame.position.y = .6; flame.add(new T.Mesh(flameG, flameM), new T.Mesh(haloG, haloM)); candle.add(flame);
     g.add(chair, plate, inner, cup, card, candle); scene.add(g);
-    seats.push({ side, chair, plate, inner, cup, card, candle, flame, t: 0, goal: 0, name: null, delay: 0, col: new T.Color(bare), key: '' });
+    seats.push({ side, chair, plate, inner, cup, card, candle, flame, t: 0, goal: 0, a: 0, on: 0, info: null, delay: 0, col: new T.Color(bare), key: '' });
   }
 
   // seasonal things: each entry pops in and out when the holiday changes
   const props = [];
-  const put = (theme, obj, x, y, z, s = 1, ry = 0) => { obj.position.set(x, y, z); obj.rotation.y = ry; obj.userData.s = s; const on = theme === 'thanksgiving'; props.push({ theme, obj, left: x < -4, t: on ? 1 : 0, d: rnd() * .5 }); obj.scale.setScalar(on ? s : .0001); scene.add(obj); };
+  const put = (theme, obj, x, y, z, s = 1, ry = 0) => { obj.position.set(x, y, z); obj.rotation.y = ry; obj.userData.s = s; const on = theme === 'thanksgiving'; props.push({ theme, obj, left: x < -4, table: y > 1 && x === 0, z, t: on ? 1 : 0, d: rnd() * .5 }); obj.scale.setScalar(on ? s : .0001); scene.add(obj); };
   const grp = (...k) => { const g = new T.Group(); g.add(...k); return g; };
   const Y = TOP + .05;
   const pg = pumpkinGeo(), stemG = new T.CylinderGeometry(.09, .15, .5, 8);
@@ -128,8 +131,8 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
   const fall = Array.from({ length: N * 2 }, (_, i) => { if (i < N) leaves.setColorAt(i, new T.Color(['#b3163a', '#d9471f', '#e2782c', '#8f3b12', '#fff1d8'][i % 5])); return { x: (rnd() - .5) * 26, y: rnd() * 13, z: 9 - rnd() * 32, v: .5 + rnd() * .7, r: rnd() * 6 }; }); scene.add(leaves, snow);
 
   // state
-  let theme = TH, mix = 0, raf = 0, last = 0, clock = 0, visible = true, scroll = 0, px = 0, py = 0, cx = 0, cy = 0, W = 1, H = 1, wide = false, sheet = 0, sheetGoal = 0;
-  const cA = new T.Color(THEMES[TH].ground), cB = new T.Color(THEMES[CH].ground), bA = new T.Color(THEMES[TH].bounce), bB = new T.Color(THEMES[CH].bounce), dummy = new T.Object3D(), look = new T.Vector3(), bareC = new T.Color(bare), pc = new T.Color();
+  let theme = TH, mix = 0, raf = 0, last = 0, clock = 0, visible = true, scroll = 0, px = 0, py = 0, cx = 0, cy = 0, W = 1, H = 1, wide = false, sheet = 0, sheetGoal = 0, settle = 6, close = 0;
+  const cA = new T.Color(THEMES[TH].ground), cB = new T.Color(THEMES[CH].ground), bA = new T.Color(THEMES[TH].bounce), bB = new T.Color(THEMES[CH].bounce), dummy = new T.Object3D(), look = new T.Vector3(), bareC = new T.Color(bare), pc = new T.Color(), pc2 = new T.Color();
   const pop = t => t <= 0 ? .0001 : t >= 1 ? 1 : 1 + 2.4 * Math.pow(t - 1, 3) + 1.4 * Math.pow(t - 1, 2);
 
   function pose(dt) {
@@ -137,43 +140,49 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
     mix = still ? goal : mix + Math.sign(goal - mix) * Math.min(Math.abs(goal - mix), dt * 1.5);
     bg.lerpColors(cA, cB, mix); scene.fog.color.copy(bg); hemi.groundColor.lerpColors(bA, bB, mix); roofM.color.set(mix > .5 ? '#ffffff' : '#5b2a35'); const k = mix > .5 ? CH : TH;
     if (topMat.map !== cloth[k]) { topMat.map = cloth[k]; skirtMat.map = skirtMats[k]; sideMat.map = sideMaps[k]; }
-    for (const p of props) { const on = p.theme === theme; p.t = still ? +on : T.MathUtils.clamp(p.t + (on ? dt * 1.4 : -dt * 2.4), on ? -p.d : 0, 1); if (on && p.t === 0 && !still) p.t = -p.d; p.obj.visible = p.t > 0 && !(wide && p.left); p.obj.scale.setScalar(p.obj.userData.s * pop(p.t)); }
-    let filled = 0;
+    for (const p of props) { const on = p.theme === theme; p.t = still ? +on : T.MathUtils.clamp(p.t + (on ? dt * 1.4 : -dt * 2.4), on ? -p.d : 0, 1); if (on && p.t === 0 && !still) p.t = -p.d; p.obj.visible = p.t > 0 && !(wide && p.left) && !(p.table && p.z < Z0 - len + 1); p.obj.scale.setScalar(p.obj.userData.s * pop(p.t) * (p.table && close ? .62 : 1)); }
+    let filled = 0, moving = mix !== goal || settle > 0; if (settle > 0) settle--; for (const p of props) if (p.t !== +(p.theme === theme)) { moving = true; break; }
     seats.forEach((s, i) => {
-      if (s.goal) filled++; if (s.delay > 0 && !still) { s.delay -= dt; } else s.t = still ? s.goal : s.t + Math.sign(s.goal - s.t) * Math.min(Math.abs(s.goal - s.t), step * 1.6);
-      const e = pop(s.t), k2 = Math.min(1, Math.max(0, s.t));
-      s.chair.position.set(s.side * T.MathUtils.lerp(2.75, 2.12, k2), s.t > 0 && s.t < 1 ? Math.sin(s.t * Math.PI) * .35 : 0, 0);
-      s.chair.material.color.lerpColors(bareC, s.col, k2); s.inner.material.color.lerpColors(pc.set('#fff'), s.col, k2); s.cup.material.color.lerpColors(pc.set('#fff'), s.col, k2);
-      s.card.scale.setScalar(e); s.candle.scale.setScalar(e); s.card.visible = s.candle.visible = s.t > 0; if (!still) s.flame.scale.set(1, 1 + Math.sin(clock * 9 + i * 2) * .12, 1);
+      if (s.goal) filled++; if (s.delay > 0 && !still) s.delay -= dt; else { const to = (v, g, k) => still ? g : v + Math.sign(g - v) * Math.min(Math.abs(g - v), step * k); if (s.a !== s.on || s.t !== s.goal) moving = true; s.a = to(s.a, s.on, 2.6); s.t = to(s.t, s.goal, 1.6); }
+      const a = pop(s.a), e = pop(s.t), k2 = Math.min(1, Math.max(0, s.t)), no = s.info?.state === 'no';
+      s.chair.visible = s.a > 0; s.chair.scale.setScalar(a); s.chair.position.set(s.side * T.MathUtils.lerp(2.75, 2.12, k2), s.t > 0 && s.t < 1 ? Math.sin(s.t * Math.PI) * .35 : 0, 0);
+      const cm = s.chair.material; if (cm.transparent !== no) { cm.transparent = no; cm.needsUpdate = true; } cm.opacity = no ? .32 : 1; s.chair.castShadow = !no;
+      cm.color.lerpColors(no ? pc2.set('#ffffff') : bareC, s.col, k2); s.inner.material.color.lerpColors(pc.set('#fff'), s.col, k2); s.cup.material.color.lerpColors(pc.set('#fff'), s.col, k2);
+      s.plate.visible = s.inner.visible = s.cup.visible = s.a > 0 && !no; s.card.visible = s.a > 0 && !!s.info?.name; s.card.scale.setScalar(a); s.card.material.transparent = no; s.card.material.opacity = no ? .6 : 1;
+      s.candle.visible = s.t > 0; s.candle.scale.setScalar(e); if (!still) s.flame.scale.set(1, 1 + Math.sin(clock * 9 + i * 2) * .12, 1);
     });
     const litN = Math.min(bulbs.length, filled * 3); bulbs.forEach((b, i) => { const j = (i * 7) % bulbs.length; b.material.color.copy(j < litN ? lit : off); b.scale.setScalar(j < litN ? 1.25 : .85); });
     fall.forEach((f, i) => { f.y -= dt * f.v * (mix > .5 ? 1 : .8); if (f.y < 0) f.y = 13; dummy.position.set(f.x + Math.sin(clock * .6 + f.r) * .6, f.y, f.z); dummy.rotation.set(f.r + clock * f.v, f.r * 2 + clock * .7, 0);
       if (i < N) { dummy.scale.setScalar(Math.max(.0001, 1 - mix * 1.6)); dummy.updateMatrix(); leaves.setMatrixAt(i, dummy.matrix); } dummy.scale.setScalar(Math.max(.0001, mix * 1.6 - .6)); dummy.updateMatrix(); snow.setMatrixAt(i, dummy.matrix); });
     leaves.instanceMatrix.needsUpdate = snow.instanceMatrix.needsUpdate = true;
+    if (moving) sun.shadow.needsUpdate = true;
     cx += (px - cx) * Math.min(1, dt * 3); cy += (py - cy) * Math.min(1, dt * 3);
     if (sheet !== sheetGoal) { sheet = still ? sheetGoal : sheet + Math.sign(sheetGoal - sheet) * Math.min(Math.abs(sheetGoal - sheet), dt * 2.4); offset(); }
-    const tall = H > W, s = scroll; cam.position.set(cx * 1.4 + (tall ? 0 : -1.4), (tall ? 8.6 : 5.6) - s * 1.6 - cy * .5, (tall ? 17.5 : 12.4) - s * 9); look.set(cx * .3, tall ? 1.4 : 1.7, (tall ? -2 : -3.5) - s * 5); cam.lookAt(look);
+    const tall = H > W, s = scroll; const back = close ? Math.max(0, len - 7) * (tall ? .62 : .3) : 0; // longer table, camera steps back so every chair stays in view
+    if (close) { cam.position.set(cx * 1.2 + (tall ? 0 : -1.2), (tall ? 11.5 : 7.8) + back * .8 - s * 1.6 - cy * .5, (tall ? 14.5 : 12) + back * .5 - s * 6); look.set(cx * .3, tall ? .6 : 1.2, (tall ? 1.6 : -.6) - back * .5 - s * 4); }
+    else { cam.position.set(cx * 1.4 + (tall ? 0 : -1.4), (tall ? 8.6 : 5.6) - s * 1.6 - cy * .5, (tall ? 17.5 : 12.4) - s * 9); look.set(cx * .3, tall ? 1.4 : 1.7, (tall ? -2 : -3.5) - s * 5); } cam.lookAt(look);
   }
-  function offset() { const e = sheet * sheet * (3 - 2 * sheet); cam.setViewOffset(W, H, wide ? -W * .2 : 0, H > W ? H * (-.16 + e * .44) : 0, W, H); }
-  function frame(now) { raf = 0; const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; pose(dt); renderer.render(scene, cam); if (visible && !still) raf = requestAnimationFrame(frame); }
+  function offset() { const e = sheet * sheet * (3 - 2 * sheet); cam.setViewOffset(W, H, wide ? -W * .2 : 0, H > W ? H * (close ? -.075 + e * .3 : -.16 + e * .44) : 0, W, H); }
+  function frame(now) { raf = 0; if (W < 900 && now - last < 30 && !still) { raf = requestAnimationFrame(frame); return; } const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; pose(dt); renderer.render(scene, cam); if (visible && !still) raf = requestAnimationFrame(frame); }
   const kick = () => { if (!raf && visible) raf = requestAnimationFrame(frame); };
-  function resize() { W = canvas.clientWidth || 1; H = canvas.clientHeight || 1; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, W < 700 ? 2 : 1.6)); renderer.setSize(W, H, false); cam.aspect = W / H; cam.fov = H > W ? 40 : 38; wide = W >= 900; leftLights.visible = !wide; tree.userData.s = H > W ? .78 : 1.45; barn.position.set(H > W ? -9.5 : -7.6, 0, H > W ? -27 : -23); barn.scale.setScalar(H > W ? .9 : 1.25); offset(); cam.updateProjectionMatrix(); kick(); }
+  function resize() { W = canvas.clientWidth || 1; H = canvas.clientHeight || 1; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.6)); renderer.setSize(W, H, false); cam.aspect = W / H; cam.fov = H > W ? 40 : 38; wide = W >= 900; leftLights.visible = !wide; tree.userData.s = H > W ? .78 : 1.45; barn.position.set(H > W ? -9.5 : -7.6, 0, H > W ? -27 : -23); barn.scale.setScalar(H > W ? .9 : 1.25); offset(); cam.updateProjectionMatrix(); settle = 6; kick(); }
   const ro = new ResizeObserver(resize); ro.observe(canvas);
   const io = new IntersectionObserver(e => { visible = e[0].isIntersecting && !document.hidden; if (visible) kick(); }); io.observe(canvas);
   document.addEventListener('visibilitychange', () => { visible = !document.hidden && canvas.getBoundingClientRect().bottom > 0; if (visible) { last = performance.now(); kick(); } });
   if (!still) addEventListener('pointermove', e => { px = e.clientX / innerWidth * 2 - 1; py = e.clientY / innerHeight * 2 - 1; }, { passive: true });
   const ray = new T.Raycaster(), hit = e => { const r = canvas.getBoundingClientRect(); ray.setFromCamera(new T.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); const h = ray.intersectObjects(seats.map(s => s.chair))[0]; return h ? seats[h.object.userData.seat] : null; };
-  canvas.addEventListener('click', e => { const s = hit(e); if (s) onSeat?.(s.goal ? s.name : null); });
+  canvas.addEventListener('click', e => { const s = hit(e); if (s?.on) onSeat?.(s.info); });
   canvas.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') canvas.style.cursor = hit(e) ? 'pointer' : ''; });
 
   return {
     setTheme(t) { theme = t; kick(); },
     setSheet(on) { sheetGoal = on ? 1 : 0; kick(); },
     setScroll(v) { scroll = v; if (still) kick(); },
-    // list: [{ name, id }], the viewer's own household first so they always see their own card
+    // list: [{ id, name, state: 'yes' | 'wait' | 'no' }], one per family, or null for the full table shown before anyone signs in
     setSeats(list) {
-      seats.forEach((s, i) => { const h = list[i], key = h ? h.id + h.name : ''; if (key === s.key) return; s.key = key; s.goal = h ? 1 : 0; s.name = h?.name || null;
-        if (h) { let n = 0; for (const c of h.id) n = (n * 31 + c.charCodeAt(0)) >>> 0; const color = PAINT[n % PAINT.length]; s.col.set(color); s.card.material.map?.dispose(); s.card.material.map = nameCard(h.name, color); s.card.material.needsUpdate = true; if (s.t === 1) s.t = .3; s.delay = i * .09; } }); kick();
+      close = list ? 1 : 0; offset(); setRows(list ? Math.max(4, Math.ceil(list.length / 2) + 1) : SEATS / 2);
+      seats.forEach((s, i) => { const h = list ? list[i] : { id: 'x' + i * 7, state: 'yes' }, key = h ? h.id + h.name + h.state : ''; if (key === s.key) return; const same = h && s.info?.id === h.id; s.key = key; s.info = h || null; s.on = h ? 1 : 0; s.goal = h?.state === 'yes' ? 1 : 0;
+        if (h) { let n = 0; for (const c of h.id) n = (n * 31 + c.charCodeAt(0)) >>> 0; const color = PAINT[list ? n % PAINT.length : i * 5 % PAINT.length]; s.col.set(color); if (!same) { s.a = 0; s.t = 0; } if (h.name) { s.card.material.map?.dispose(); s.card.material.map = nameCard(h.name, h.state === 'yes' ? color : '#b9a08a'); s.card.material.needsUpdate = true; } s.delay = Math.min(i, 8) * .06; } }); settle = 6; kick();
     },
     render(dt = .016) { pose(dt); renderer.render(scene, cam); },
     pause() { visible = false; }, resume() { visible = true; kick(); },

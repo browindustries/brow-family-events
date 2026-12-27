@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Brow Family Events</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Family Christmas, Thanksgiving and Christmas 2027. Save your seats, pick a dish and join the gift exchange.">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
@@ -13,28 +13,32 @@
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://browindustries.github.io/brow-family-events/assets/share.jpg?v=2">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="assets/icon.svg?v=20261226220657" type="image/svg+xml">
+<link rel="icon" href="assets/icon.svg?v=20261226222520" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/icon.png">
 <link rel="preload" href="assets/fonts/caprasimo.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?v=20261226220657">
+<link rel="modulepreload" href="assets/three/three.min.js">
+<link rel="stylesheet" href="assets/style.css?v=20261226222520">
 </head>
 <body data-event="christmas" class="locked">
 <a class="skip" href="#main">Skip to the plan</a>
 <header>
-  <a class="mark" href="#top"><img src="assets/icon.svg?v=20261226220657" width="34" height="34" alt=""><span>Brow Family</span></a>
+  <a class="mark" href="#top"><img src="assets/icon.svg?v=20261226222520" width="34" height="34" alt=""><span>Brow Family</span></a>
   <div class="switch" role="group" aria-label="Choose a holiday"></div>
   <button class="who" id="who" hidden></button>
 </header>
 
+<div id="app">
 <section class="hero" id="top">
   <canvas id="table" role="img" aria-label="A long family table set outside by a red barn, with one chair for every household"></canvas>
   <div class="pitch">
-    <h1>There's a chair with your name on it.</h1>
+    <h1 id="heroH">There's a chair with your name on it.</h1>
     <p class="date" id="heroDate"></p>
+    <div class="key" id="heroKey">Each chair is a family. Come claim yours.</div>
     <form id="gate">
       <label for="code">Family code</label>
       <div class="join"><input id="code" autocomplete="off" autocapitalize="none" spellcheck="false" required><button class="cta">Come on in</button></div>
       <p class="err" role="alert"></p>
+      <button type="button" class="link" id="noCode">I don't have the code</button>
     </form>
     <div id="heroGo"></div>
   </div>
@@ -43,22 +47,23 @@
 <main id="main" hidden>
   <section id="steps" class="steps" aria-label="Your list"></section>
   <section id="rsvp" class="band"></section>
+  <section id="share" class="band deep"></section>
   <section id="day" class="band alt"></section>
   <section id="rooms" class="band deep"></section>
   <section id="menu" class="band"></section>
   <section id="gifts" class="band deep"></section>
   <section id="fund" class="band"></section>
   <section id="cards" class="band alt"></section>
-  <section id="share" class="band deep"></section>
   <section id="organizer" class="band" hidden></section>
 </main>
-<footer><span class="mark">Brow Family</span><button class="link" data-do="details" id="ourDetails" hidden>Edit our details</button><button class="link" id="signout" hidden>Sign out on this device</button></footer>
+<footer><span class="mark">Brow Family</span><button class="link" data-do="hostcode" id="hostIn" hidden>I'm a host</button><button class="link" data-do="details" id="ourDetails" hidden>Edit our details</button><button class="link" id="signout" hidden>Sign out on this device</button></footer>
+</div>
 
 <nav id="tabs" aria-label="Sections" hidden></nav>
 <dialog id="flow" aria-labelledby="flowT"></dialog>
 <dialog id="whoBox"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript><p style="padding:24px">This page needs JavaScript turned on.</p></noscript>
-<script type="module" src="assets/app.js?v=20261226220657"></script>
+<script type="module" src="assets/app.js?v=20261226222520"></script>
 </body>
 </html>

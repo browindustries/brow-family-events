@@ -10,7 +10,7 @@ Live at https://browindustries.github.io/brow-family-events/
 - `db/`: database schema and starter content.
 - Email, reminders and card checkout run on a small server in the "Brow Family Events Database" Lovable project. The database queues each message, the server sends it.
 
-No names, addresses or birthdays belong in this repo, it is public. They live in the database and only load with the family code. Dates, the house, costs and the menu are changed from the Organizer panel on the site. Never commit the family or organizer code.
+No names, addresses or birthdays belong in this repo, it is public. They live in the database and only load with the family code. Dates, the house, costs and the menu are changed from the host tools on the site. Never commit the family or organizer code.
 
 Run `./release.sh` before each push so browsers never mix old and new files.
 
