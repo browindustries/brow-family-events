@@ -1,5 +1,5 @@
-import { call, flush, pay, PREVIEW } from './store.js?v=20261226220508';
-import qrcode from './qrcode.min.js?v=20261226220508';
+import { call, flush, pay, PREVIEW } from './store.js?v=20261226220657';
+import qrcode from './qrcode.min.js?v=20261226220657';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -27,7 +27,7 @@ const daysTo = d => { const n = new Date(); return Math.round((d - new Date(n.ge
 const clock = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); if (h === 12 && !m) return 'noon'; return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''} ${h < 12 ? 'a.m.' : 'p.m.'}`; };
 const hh = id => S.households.find(h => h.id === id);
 const nm = id => esc(hh(id)?.name || 'Someone');
-const mine = (list, e = ev) => list.filter(x => x.hh === me && (!x.event || x.event === e));
+const mine = (list, e = ev) => list.filter(x => me && x.hh === me && (!x.event || x.event === e));
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 const money = n => '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
 const safeUrl = u => /^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : null;
@@ -333,7 +333,7 @@ hero(); if (saved) { $('#gate').hidden = true; unlock(saved, !inHash).then(async
 }); }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226220508')).then(m => {
+document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226220657')).then(m => {
   scene = m.createTable($('#table'), { still, onSeat: n => { if (!S) return $('#code').focus(); if (n) toast(`${n} will be here`); else ensure().then(ok => ok && go('rsvp')); } });
   scene.setTheme(theme(ev)); if (S) render(); scene.setSheet($('#flow').open); window.__scene = scene;
 }).catch(e => { console.error('3D table unavailable', e); });
