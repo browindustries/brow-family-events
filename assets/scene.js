@@ -1,4 +1,4 @@
-// The family table. Every chair is a family: plain wood until they answer, yellow for maybe, painted and pulled in when they are coming, faded when they can't.
+// The family table. Every chair is a family: plain wood until they answer, yellow for maybe, painted and pulled in when they are coming, faded gray and leaned against the table when they can't.
 import * as T from './three/three.min.js';
 
 const SEATS = 24, GAP = 1.5, TABLE_W = 3, TOP = 1.5;
@@ -16,14 +16,16 @@ function gingham(color) {
   g.fillStyle = '#fff'; g.fillRect(0, 0, 64, 64); g.fillStyle = color; g.globalAlpha = .5; g.fillRect(0, 0, 32, 64); g.fillRect(0, 0, 64, 32);
   const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t;
 }
-function nameCard(name, color) {
+function nameCard(name, color, heads) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 208; const g = c.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, 512, 208); g.fillStyle = color; g.fillRect(0, 180, 512, 28);
-  g.fillStyle = '#2b0a16'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; const w = heads ? 372 : 512;
+  if (heads) { g.fillRect(w, 0, 140, 208); g.fillStyle = color === MAYBE ? '#2b0a16' : '#fff'; g.font = `${heads > 9 ? 104 : 136}px Caprasimo, Georgia, serif`; g.fillText(heads, w + 70, 108); }
+  g.fillStyle = '#2b0a16';
   const words = name.split(' '), cuts = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')]).sort((a, b) => Math.max(a[0].length, a[1].length) - Math.max(b[0].length, b[1].length));
   const lines = name.length > 13 && cuts.length ? cuts[0] : [name];
-  let s = lines.length > 1 ? 80 : 92; do { g.font = `${s}px Caprasimo, Georgia, serif`; s -= 4; } while (Math.max(...lines.map(l => g.measureText(l).width)) > 470 && s > 30);
-  lines.forEach((l, i) => g.fillText(l, 256, lines.length > 1 ? 52 + i * 78 : 94, 480));
+  let s = lines.length > 1 ? 80 : 92; do { g.font = `${s}px Caprasimo, Georgia, serif`; s -= 4; } while (Math.max(...lines.map(l => g.measureText(l).width)) > w - 34 && s > 30);
+  lines.forEach((l, i) => g.fillText(l, w / 2, lines.length > 1 ? 52 + i * 78 : 94, w - 24));
   const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t;
 }
 function chairGeo() {
@@ -70,12 +72,12 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
   const seats = [];
   for (let i = 0; i < SEATS; i++) {
     const side = i % 2 ? 1 : -1, z = Z0 - 1.05 - Math.floor(i / 2) * GAP, g = new T.Group(); g.position.set(0, 0, z);
-    const chair = mesh(cg, mat(bare)); chair.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2; chair.userData.seat = i;
+    const chair = mesh(cg, mat(bare)); chair.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2; chair.rotation.order = 'YXZ'; chair.userData.seat = i;
     const y = TOP + .08, plate = mesh(plateG, mat('#fff'), side * 1.02, y, 0), inner = mesh(innerG, mat('#fff'), side * 1.02, y + .012, 0), cup = mesh(cupG, mat('#fff'), side * .98, y + .1, -.56);
     const card = mesh(cardG, mat('#fff', { side: T.DoubleSide }), side * .92, y + .2, .5); card.rotation.set(-.35, -side * .12, 0);
     const candle = new T.Group(); candle.position.set(side * .42, y, .1); candle.add(mesh(candleG, '#fffaf0', 0, .25, 0)); const flame = new T.Group(); flame.position.y = .6; flame.add(new T.Mesh(flameG, flameM), new T.Mesh(haloG, haloM)); candle.add(flame);
     g.add(chair, plate, inner, cup, card, candle); scene.add(g);
-    seats.push({ side, chair, plate, inner, cup, card, candle, flame, t: 0, goal: 0, a: 0, on: 0, info: null, delay: 0, col: new T.Color(bare), key: '' });
+    seats.push({ side, chair, plate, inner, cup, card, candle, flame, t: 0, goal: 0, a: 0, on: 0, l: 0, info: null, delay: 0, col: new T.Color(bare), key: '' });
   }
 
   // seasonal things: each entry pops in and out when the holiday changes
@@ -143,11 +145,12 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
     for (const p of props) { const on = p.theme === theme; p.t = still ? +on : T.MathUtils.clamp(p.t + (on ? dt * 1.4 : -dt * 2.4), on ? -p.d : 0, 1); if (on && p.t === 0 && !still) p.t = -p.d; p.obj.visible = p.t > 0 && !(close && !wide && H > W && p.z < -10) && !(wide && p.left) && !(p.table && p.z < Z0 - len + 1); p.obj.scale.setScalar(p.obj.userData.s * pop(p.t) * (p.table && close ? .62 : 1)); }
     let filled = 0, moving = mix !== goal || settle > 0; if (settle > 0) settle--; for (const p of props) if (p.t !== +(p.theme === theme)) { moving = true; break; }
     seats.forEach((s, i) => {
-      if (s.goal) filled++; if (s.delay > 0 && !still) s.delay -= dt; else { const to = (v, g, k) => still ? g : v + Math.sign(g - v) * Math.min(Math.abs(g - v), step * k); if (s.a !== s.on || s.t !== s.goal) moving = true; s.a = to(s.a, s.on, 2.6); s.t = to(s.t, s.goal, 1.6); }
+      if (s.goal) filled++; if (s.delay > 0 && !still) s.delay -= dt; else { const to = (v, g, k) => still ? g : v + Math.sign(g - v) * Math.min(Math.abs(g - v), step * k); const tip = s.info?.state === 'no' ? 1 : 0; if (s.a !== s.on || s.t !== s.goal || s.l !== tip) moving = true; s.l = to(s.l, tip, 1.8); s.a = to(s.a, s.on, 2.6); s.t = to(s.t, s.goal, 1.6); }
       const a = pop(s.a), e = pop(s.t), k2 = Math.min(1, Math.max(0, s.t)), no = s.info?.state === 'no';
       s.chair.visible = s.a > 0; s.chair.scale.setScalar(a); s.chair.position.set(s.side * T.MathUtils.lerp(2.75, 2.12, k2), s.t > 0 && s.t < 1 ? Math.sin(s.t * Math.PI) * .35 : 0, 0);
-      const cm = s.chair.material; if (cm.transparent !== no) { cm.transparent = no; cm.needsUpdate = true; } cm.opacity = no ? .5 : 1; s.chair.castShadow = !no;
-      cm.color.lerpColors(no ? pc2.set('#ffffff') : s.info?.state === 'maybe' ? pc2.set(MAYBE) : bareC, s.col, k2); s.inner.material.color.lerpColors(pc.set('#fff'), s.col, k2); s.cup.material.color.lerpColors(pc.set('#fff'), s.col, k2);
+      // not coming: tip the chair onto its front feet until its back rests on the table edge
+      const l = s.l * s.l * (3 - 2 * s.l), th = l * .61; s.chair.rotation.x = th; if (l > 0) { s.chair.position.x = s.side * T.MathUtils.lerp(Math.abs(s.chair.position.x), 1.68 + .38 * Math.cos(th), l); s.chair.position.y += .38 * Math.sin(th); }
+      const cm = s.chair.material; cm.color.lerpColors(no ? pc2.set('#9aabad') : s.info?.state === 'maybe' ? pc2.set(MAYBE) : bareC, s.col, k2); s.inner.material.color.lerpColors(pc.set('#fff'), s.col, k2); s.cup.material.color.lerpColors(pc.set('#fff'), s.col, k2);
       s.plate.visible = s.inner.visible = s.cup.visible = s.a > 0 && !no; s.card.visible = s.a > 0 && !!s.info?.name; s.card.scale.setScalar(a); s.card.material.transparent = no; s.card.material.opacity = no ? .6 : 1;
       s.candle.visible = s.t > 0; s.candle.scale.setScalar(e); if (!still) s.flame.scale.set(1, 1 + Math.sin(clock * 9 + i * 2) * .12, 1);
     });
@@ -182,8 +185,8 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
     // list: [{ id, name, state: 'yes' | 'maybe' | 'wait' | 'no' }], one per family, or null for the full table shown before anyone signs in
     setSeats(list) {
       close = list ? 1 : 0; offset(); setRows(list ? Math.max(4, Math.ceil(list.length / 2) + 1) : SEATS / 2);
-      seats.forEach((s, i) => { const h = list ? list[i] : { id: 'x' + i * 7, state: 'yes' }, key = h ? h.id + h.name + h.state : ''; if (key === s.key) return; const same = h && s.info?.id === h.id; s.key = key; s.info = h || null; s.on = h ? 1 : 0; s.goal = h?.state === 'yes' ? 1 : 0;
-        if (h) { const color = PAINT[(list ? h.n ?? i : i * 5) % PAINT.length]; s.col.set(color); if (!same) { s.a = 0; s.t = 0; } if (h.name) { s.card.material.map?.dispose(); s.card.material.map = nameCard(h.name, h.state === 'yes' ? color : h.state === 'maybe' ? MAYBE : '#b9a08a'); s.card.material.needsUpdate = true; } s.delay = Math.min(i, 8) * .06; } }); settle = 6; kick();
+      seats.forEach((s, i) => { const h = list ? list[i] : { id: 'x' + i * 7, state: 'yes' }, key = h ? h.id + h.name + h.state + (h.heads || 0) : ''; if (key === s.key) return; const same = h && s.info?.id === h.id; s.key = key; s.info = h || null; s.on = h ? 1 : 0; s.goal = h?.state === 'yes' ? 1 : 0;
+        if (h) { const color = PAINT[(list ? h.n ?? i : i * 5) % PAINT.length]; s.col.set(color); if (!same) { s.a = 0; s.t = 0; s.l = 0; } if (h.name) { s.card.material.map?.dispose(); s.card.material.map = nameCard(h.name, h.state === 'yes' ? color : h.state === 'maybe' ? MAYBE : '#b9a08a', h.heads); s.card.material.needsUpdate = true; } s.delay = Math.min(i, 8) * .06; } }); settle = 6; kick();
     },
     render(dt = .016) { pose(dt); renderer.render(scene, cam); },
     pause() { visible = false; }, resume() { visible = true; kick(); },

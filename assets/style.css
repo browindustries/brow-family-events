@@ -242,3 +242,4 @@ a.cta.wide{justify-content:center;margin-top:0}
 @media(max-width:520px){.famcon{grid-template-columns:1fr}}
 .small-cta{min-height:44px;padding:0 16px;font-size:1rem;flex:none}.panel .items{margin-top:10px}.panel .items li{align-items:center}
 .key .maybe{background:#ffd21f}
+.key .no{background:#9aabad;border-style:solid;opacity:1;transform:rotate(-18deg)}
