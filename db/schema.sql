@@ -286,7 +286,7 @@ CREATE OR REPLACE FUNCTION fam.sms(h uuid, k text, msg text)
  SET search_path TO ''
 AS $function$
 begin
-  if fam.by_phone() then
+  if exists(select 1 from fam.settings z where z.k='sms' and (z.v->>'on')::bool) then
     if k like 'eve:%' and exists(select 1 from fam.settings s where s.k=split_part($2,':',2) and s.v->>'nag'='relentless') then return; end if; -- the relentless reminder already covers the night before
     perform fam.text(h,k,regexp_replace(regexp_replace(msg,'^Brow Family: ',''),'\s*https://\S+$',''),case when k like 'nudge:%' then 'rsvp' when k like 'eve:%' then 'day' else '' end); return;
   end if;
@@ -309,10 +309,19 @@ end $function$;
 
 CREATE OR REPLACE FUNCTION fam.text(h uuid, k text, body text, pth text DEFAULT ''::text, wait interval DEFAULT '00:00:00'::interval)
  RETURNS void
- LANGUAGE sql
+ LANGUAGE plpgsql
  SET search_path TO ''
 AS $function$
- insert into fam.outbox(key,channel,hh,body,label,path,send_after) select k||':sms','sms',x.id,left(body,900),'link',pth,now()+wait from fam.households x where x.id=h and x.phone is not null and fam.by_phone() and (k like 'test:%' or not coalesce((select s.v ? x.id::text from fam.settings s where s.k='host_hh'),false)) on conflict (key) do nothing $function$;
+declare via text := (select case when (s.v->>'on')::bool then s.v->>'via' end from fam.settings s where s.k='sms'); b text := left(body,900);
+begin
+  if via is null then return; end if;
+  if via = 'telnyx' then
+    -- a registered number may only text families who ticked the box themselves
+    if not exists(select 1 from fam.households x where x.id=h and x.sms_ok) then return; end if;
+    b := 'Brow Family: '||b||case when exists(select 1 from fam.outbox o where o.hh=h and o.channel='sms' and o.status='sent' and o.key not like 'test:%') then '' else E'\nReply STOP to opt out, HELP for help.' end;
+  end if;
+  insert into fam.outbox(key,channel,hh,body,label,path,send_after) select k||':sms','sms',x.id,b,'link',pth,now()+wait from fam.households x where x.id=h and x.phone is not null and (k like 'test:%' or not coalesce((select s.v ? x.id::text from fam.settings s where s.k='host_hh'),false)) on conflict (key) do nothing;
+end $function$;
 
 CREATE OR REPLACE FUNCTION fam.title(ev text)
  RETURNS text
@@ -510,7 +519,9 @@ begin
   elsif action = 'texts' then
     if (p->>'on')::bool then
       insert into fam.secrets values ('phone',encode(extensions.gen_random_bytes(18),'hex')) on conflict (k) do nothing;
-      insert into fam.settings values ('sms','{"on":true,"via":"phone"}') on conflict (k) do update set v = excluded.v;
+      if coalesce(p->>'via','phone') not in ('phone','telnyx') then raise exception 'Unknown choice.'; end if;
+      if (select q.v->>'via' from fam.settings q where q.k = 'sms') is distinct from coalesce(p->>'via','phone') then delete from fam.outbox where channel = 'sms' and status = 'queued'; end if; -- nothing old goes out when the sender changes
+      insert into fam.settings values ('sms',jsonb_build_object('on',true,'via',coalesce(p->>'via','phone'))) on conflict (k) do update set v = excluded.v;
     else delete from fam.secrets where k = 'phone'; delete from fam.settings where k = 'sms'; delete from fam.outbox where channel = 'sms' and status = 'queued'; end if;
   elsif action = 'text_test' then
     if not exists(select 1 from fam.households x where x.id = h and x.phone is not null) then raise exception 'Add your own cell number first, under Families and chairs.'; end if;
@@ -594,7 +605,7 @@ begin
     'fund_items', (select coalesce(jsonb_agg(to_jsonb(x) order by pos),'[]') from fam.fund_items x),
     'pledges', (select coalesce(jsonb_agg(to_jsonb(x) order by created_at),'[]') from fam.pledges x),
     'gifts', (select coalesce(jsonb_agg(jsonb_build_object('id',id,'event',event,'hh',hh,'name',name,'locked',fails>=8) order by name),'[]') from fam.gifts),
-    'texts', case when org then (select jsonb_build_object('key',s.v,'waiting',(select count(distinct o.hh) from fam.outbox o where o.channel = 'sms' and o.status = 'queued'),'sent',(select count(*) from fam.outbox o where o.channel = 'sms' and o.status = 'sent'),'last',(select max(o.taken_at) from fam.outbox o where o.channel = 'sms' and o.status = 'sent')) from fam.secrets s where s.k = 'phone') end,
+    'texts', case when org then (select jsonb_build_object('key',s.v,'waiting',(select count(distinct o.hh) from fam.outbox o where o.channel = 'sms' and o.status = 'queued'),'sent',(select count(*) from fam.outbox o where o.channel = 'sms' and o.status = 'sent'),'problem',(select o.error from fam.outbox o where o.channel = 'sms' and o.error is not null and o.status <> 'sent' order by o.taken_at desc nulls last limit 1),'last',(select max(o.taken_at) from fam.outbox o where o.channel = 'sms' and o.status = 'sent')) from fam.secrets s where s.k = 'phone') end,
     'discord', case when org then exists(select 1 from fam.secrets where k = 'discord') end,
     'log', case when org then (select jsonb_build_object('sent',count(*) filter (where status='sent'),'waiting',count(*) filter (where status in ('queued','sending')),'failed',count(*) filter (where status='failed'),'error',max(error) filter (where status='failed')) from fam.outbox) end,
     'drawn', (select coalesce(jsonb_agg(distinct event),'[]') from fam.gifts where gives_to is not null),
@@ -623,7 +634,7 @@ declare r jsonb; e int; t int; d int;
 begin
   begin perform fam.flush(); exception when others then null; end; -- a bad post must not hold up emails
   select 250-count(*) filter (where channel='email'), 100-count(*) filter (where channel='sms'), 60-count(*) filter (where channel='discord') into e,t,d from fam.outbox where taken_at > now()-interval '24 hours';
-  with pick as (select id from (select o.id,o.channel,row_number() over (partition by o.channel order by o.created_at) rn from fam.outbox o where o.send_after<=now() and not (o.channel='sms' and fam.by_phone()) and o.tries<3 and (o.status='queued' or (o.status='sending' and o.taken_at<now()-interval '10 minutes'))) q where rn <= least(n, case channel when 'email' then e when 'sms' then t else d end)),
+  with pick as (select id from (select o.id,o.channel,row_number() over (partition by o.channel order by o.created_at) rn from fam.outbox o where o.send_after<=now() and not (o.channel='sms' and (fam.by_phone() or (o.key not like 'test:%' and extract(hour from now() at time zone 'America/Indiana/Indianapolis') not between 8 and 20))) and o.tries<3 and (o.status='queued' or (o.status='sending' and o.taken_at<now()-interval '10 minutes'))) q where rn <= least(n, case channel when 'email' then e when 'sms' then t else d end)),
   up as (update fam.outbox o set status='sending',tries=tries+1,taken_at=now() from pick where o.id=pick.id returning o.*)
   select coalesce(jsonb_agg(jsonb_build_object('id',u.id,'channel',u.channel,'to',case u.channel when 'email' then h.email when 'sms' then h.phone else (select s.v from fam.secrets s where s.k='discord') end,'name',h.name,'subject',u.subject,'body',u.body,'embeds',u.embeds,'label',u.label,'url',case when u.label is not null then fam.link(u.path) end)),'[]') into r from up u left join fam.households h on h.id=u.hh; return r;
 end $function$;
