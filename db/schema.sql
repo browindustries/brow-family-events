@@ -51,6 +51,13 @@ begin
   update fam.dishes set hh=h where id=(select d.id from fam.dishes d where d.event=ev and d.hh is null order by d.pos limit 1 for update skip locked);
 end $function$;
 
+CREATE OR REPLACE FUNCTION fam.by_phone()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$ select coalesce((select (v->>'on')::bool and v->>'via'='phone' from fam.settings where k='sms'),false) $function$;
+
 CREATE OR REPLACE FUNCTION fam.card(ev text, title text, descr text, pth text, flds jsonb DEFAULT NULL::jsonb)
  RETURNS jsonb
  LANGUAGE sql
@@ -168,9 +175,18 @@ AS $function$ select 'https://browindustries.github.io/brow-family-events/#k=' |
 
 CREATE OR REPLACE FUNCTION fam.mail(h uuid, k text, subj text, msg text, lab text, pth text, wait interval DEFAULT '00:00:00'::interval)
  RETURNS void
- LANGUAGE sql
+ LANGUAGE plpgsql
  SET search_path TO ''
-AS $function$ insert into fam.outbox(key,channel,hh,subject,body,label,path,send_after) select k||':email','email',x.id,subj,msg,lab,pth,now()+wait from fam.households x where x.id=h and x.email is not null and x.email_ok on conflict (key) do nothing $function$;
+AS $function$
+declare t text;
+begin
+  insert into fam.outbox(key,channel,hh,subject,body,label,path,send_after) select k||':email','email',x.id,subj,msg,lab,pth,now()+wait from fam.households x where x.id=h and x.email is not null and x.email_ok on conflict (key) do nothing;
+  -- the same news as a short text, unless it is a receipt for something they just did
+  if k ~ '^(rsvp|cast):' then return; end if;
+  t := case when k ~ '^(change|fill|week):' then subj||E'\n'||msg when k ~ '^nag:' then subj||E'\n'||split_part(msg,E'\n\n',1)||coalesce(E'\n'||nullif(split_part(split_part(msg,E'\n\n',2),E'\n',1),''),'') else subj||E'\n'||split_part(msg,E'\n\n',1) end;
+  if k ~ '^nag:' then t := replace(t,'email','text'); end if;
+  perform fam.text(h,k,t,pth,wait);
+end $function$;
 
 CREATE OR REPLACE FUNCTION fam.many(n text)
  RETURNS boolean
@@ -195,7 +211,7 @@ begin
   subj := array['Your chair is getting cold','Still you. Still no answer.','The ham is asking about you','We can see you have not answered','Your chair called. It is lonely.','This email will keep happening','Everyone is talking about your empty chair','One tap and we leave you alone'];
   line := array['We are not mad. We are just going to email you until you answer.','It is one button. A toddler could do it. Hand it to a toddler.','We are counting plates and you are a question mark.','Yes, no or maybe. All three are fine. Silence is not.','We know you got the last one of these.','You could have answered in the time it took to read this.','We will put your name on the kids'' table.','Say no if you have to. We will be sad, but we will stop emailing.'];
   i := n % 8 + 1; k := ev||':'||n||':';
-  for h in select x.*, r.status from fam.households x left join fam.rsvps r on r.hh=x.id and r.event=ev where x.email is not null loop
+  for h in select x.*, r.status from fam.households x left join fam.rsvps r on r.hh=x.id and r.event=ev where x.email is not null or x.phone is not null loop
     select sum(p.amount) into due from fam.pledges p where p.hh=h.id and p.event=ev and not p.received;
     if h.status is null then
       if n <= 6 or n % 2 = 1 then perform fam.mail(h.id,'nag:'||k||h.id,subj[i],line[i]||E'\n\n'||fam.pretty(ev)||case when n=1 then '. That is tomorrow.' else '. '||n||' days left.' end||E'\n'||answered||' of '||total||' families have answered.'||coalesce(E'\nComing so far: '||coming||'.','')||E'\n\nAnswer and these stop.','Answer now','rsvp'); end if;
@@ -266,9 +282,16 @@ end $function$;
 
 CREATE OR REPLACE FUNCTION fam.sms(h uuid, k text, msg text)
  RETURNS void
- LANGUAGE sql
+ LANGUAGE plpgsql
  SET search_path TO ''
-AS $function$ insert into fam.outbox(key,channel,hh,body) select k||':sms','sms',x.id,msg from fam.households x where x.id=h and x.phone is not null and x.sms_ok and exists(select 1 from fam.settings s where s.k='sms' and (s.v->>'on')::bool) on conflict (key) do nothing $function$;
+AS $function$
+begin
+  if fam.by_phone() then
+    if k like 'eve:%' and exists(select 1 from fam.settings s where s.k=split_part($2,':',2) and s.v->>'nag'='relentless') then return; end if; -- the relentless reminder already covers the night before
+    perform fam.text(h,k,regexp_replace(regexp_replace(msg,'^Brow Family: ',''),'\s*https://\S+$',''),case when k like 'nudge:%' then 'rsvp' when k like 'eve:%' then 'day' else '' end); return;
+  end if;
+  insert into fam.outbox(key,channel,hh,body) select k||':sms','sms',x.id,msg from fam.households x where x.id=h and x.phone is not null and x.sms_ok and exists(select 1 from fam.settings s where s.k='sms' and (s.v->>'on')::bool) on conflict (key) do nothing;
+end $function$;
 
 CREATE OR REPLACE FUNCTION fam.tally(ev text)
  RETURNS jsonb
@@ -283,6 +306,13 @@ declare r jsonb; w text; m int; begin
  if m>0 then r := r||jsonb_build_object('name','Maybe','value',m||case when m=1 then ' person' else ' people' end,'inline',true); end if;
  return r||jsonb_build_object('name',case when w is null then 'Answers' else 'No answer yet' end,'value',coalesce(left(w,1000),'Everyone has answered'),'inline',false);
 end $function$;
+
+CREATE OR REPLACE FUNCTION fam.text(h uuid, k text, body text, pth text DEFAULT ''::text, wait interval DEFAULT '00:00:00'::interval)
+ RETURNS void
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$
+ insert into fam.outbox(key,channel,hh,body,label,path,send_after) select k||':sms','sms',x.id,left(body,900),'link',pth,now()+wait from fam.households x where x.id=h and x.phone is not null and fam.by_phone() and (k like 'test:%' or not coalesce((select s.v ? x.id::text from fam.settings s where s.k='host_hh'),false)) on conflict (key) do nothing $function$;
 
 CREATE OR REPLACE FUNCTION fam.title(ev text)
  RETURNS text
@@ -477,6 +507,14 @@ begin
         diet = case when p ? 'diet' then excluded.diet else fam.rsvps.diet end;
     end if;
     perform fam.release(h,ev); perform fam.assign(h,ev);
+  elsif action = 'texts' then
+    if (p->>'on')::bool then
+      insert into fam.secrets values ('phone',encode(extensions.gen_random_bytes(18),'hex')) on conflict (k) do nothing;
+      insert into fam.settings values ('sms','{"on":true,"via":"phone"}') on conflict (k) do update set v = excluded.v;
+    else delete from fam.secrets where k = 'phone'; delete from fam.settings where k = 'sms'; delete from fam.outbox where channel = 'sms' and status = 'queued'; end if;
+  elsif action = 'text_test' then
+    if not exists(select 1 from fam.households x where x.id = h and x.phone is not null) then raise exception 'Add your own cell number first, under Families and chairs.'; end if;
+    perform fam.text(h,'test:'||extract(epoch from now())::bigint,'Your phone is now the family text machine.');
   elsif action = 'set_discord' then
     if coalesce(p->>'url','') = '' then delete from fam.secrets where k = 'discord';
     elsif trim(p->>'url') !~ '^https://(discord|discordapp)\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$' then raise exception 'That is not a Discord webhook link. It starts with https://discord.com/api/webhooks/';
@@ -487,7 +525,7 @@ begin
     update fam.settings set v = v || jsonb_build_object('nag',p->>'mode') where k = ev;
   elsif action = 'invite_all' then
     select count(*) into n from fam.outbox where key like 'invite:'||ev||':%';
-    for g in select x.id, x.name from fam.households x where x.email is not null and not exists(select 1 from fam.rsvps q where q.hh = x.id and q.event = ev) loop
+    for g in select x.id, x.name from fam.households x where (x.email is not null or x.phone is not null) and not exists(select 1 from fam.rsvps q where q.hh = x.id and q.event = ev) loop
       perform fam.mail(g.id,'invite:'||ev||':'||g.id,g.name||', your chair is waiting',fam.pretty(ev)||coalesce('. Doors open at '||to_char((select nullif(q.v->>'start','')::time from fam.settings q where q.k = ev),'FMHH12:MI AM'),'')||coalesce(E'.\n'||(select nullif(q.v->>'host','') from fam.settings q where q.k = ev),'')||E'.\n\nEvery family has a chair at the table with its name on it. Tap the button, pick yours and tell us who is coming. It takes a minute.','Claim our chair','rsvp');
     end loop;
     res := jsonb_build_object('queued',(select count(*) from fam.outbox where key like 'invite:'||ev||':%') - n);
@@ -556,6 +594,7 @@ begin
     'fund_items', (select coalesce(jsonb_agg(to_jsonb(x) order by pos),'[]') from fam.fund_items x),
     'pledges', (select coalesce(jsonb_agg(to_jsonb(x) order by created_at),'[]') from fam.pledges x),
     'gifts', (select coalesce(jsonb_agg(jsonb_build_object('id',id,'event',event,'hh',hh,'name',name,'locked',fails>=8) order by name),'[]') from fam.gifts),
+    'texts', case when org then (select jsonb_build_object('key',s.v,'waiting',(select count(distinct o.hh) from fam.outbox o where o.channel = 'sms' and o.status = 'queued'),'sent',(select count(*) from fam.outbox o where o.channel = 'sms' and o.status = 'sent'),'last',(select max(o.taken_at) from fam.outbox o where o.channel = 'sms' and o.status = 'sent')) from fam.secrets s where s.k = 'phone') end,
     'discord', case when org then exists(select 1 from fam.secrets where k = 'discord') end,
     'log', case when org then (select jsonb_build_object('sent',count(*) filter (where status='sent'),'waiting',count(*) filter (where status in ('queued','sending')),'failed',count(*) filter (where status='failed'),'error',max(error) filter (where status='failed')) from fam.outbox) end,
     'drawn', (select coalesce(jsonb_agg(distinct event),'[]') from fam.gifts where gives_to is not null),
@@ -584,7 +623,7 @@ declare r jsonb; e int; t int; d int;
 begin
   begin perform fam.flush(); exception when others then null; end; -- a bad post must not hold up emails
   select 250-count(*) filter (where channel='email'), 100-count(*) filter (where channel='sms'), 60-count(*) filter (where channel='discord') into e,t,d from fam.outbox where taken_at > now()-interval '24 hours';
-  with pick as (select id from (select o.id,o.channel,row_number() over (partition by o.channel order by o.created_at) rn from fam.outbox o where o.send_after<=now() and o.tries<3 and (o.status='queued' or (o.status='sending' and o.taken_at<now()-interval '10 minutes'))) q where rn <= least(n, case channel when 'email' then e when 'sms' then t else d end)),
+  with pick as (select id from (select o.id,o.channel,row_number() over (partition by o.channel order by o.created_at) rn from fam.outbox o where o.send_after<=now() and not (o.channel='sms' and fam.by_phone()) and o.tries<3 and (o.status='queued' or (o.status='sending' and o.taken_at<now()-interval '10 minutes'))) q where rn <= least(n, case channel when 'email' then e when 'sms' then t else d end)),
   up as (update fam.outbox o set status='sending',tries=tries+1,taken_at=now() from pick where o.id=pick.id returning o.*)
   select coalesce(jsonb_agg(jsonb_build_object('id',u.id,'channel',u.channel,'to',case u.channel when 'email' then h.email when 'sms' then h.phone else (select s.v from fam.secrets s where s.k='discord') end,'name',h.name,'subject',u.subject,'body',u.body,'embeds',u.embeds,'label',u.label,'url',case when u.label is not null then fam.link(u.path) end)),'[]') into r from up u left join fam.households h on h.id=u.hh; return r;
 end $function$;
@@ -681,6 +720,26 @@ begin
   return '{"ok":true}';
 end $function$;
 
+CREATE OR REPLACE FUNCTION public.family_texts(key text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare r jsonb; hr int := extract(hour from now() at time zone 'America/Indiana/Indianapolis');
+begin
+  if not exists(select 1 from fam.secrets s where s.k='phone' and s.v=family_texts.key) then return jsonb_build_object('error','bad key'); end if;
+  update fam.outbox set status='failed', error='Too old to text' where channel='sms' and status='queued' and send_after < now()-interval '40 hours';
+  -- a phone that was off for a day sends one reminder, not a pile
+  delete from fam.outbox o where o.channel='sms' and o.status='queued' and o.key like 'nag:%' and exists(select 1 from fam.outbox n where n.channel='sms' and n.status='queued' and n.hh=o.hh and n.key like 'nag:%' and n.created_at>o.created_at);
+  with due as (select o.id from fam.outbox o where o.channel='sms' and o.status='queued' and o.send_after<=now() and (hr between 8 and 20 or o.key like 'test:%') order by o.created_at limit 60 for update skip locked),
+  up as (update fam.outbox o set status='sent', tries=tries+1, taken_at=now() from due where o.id=due.id returning o.*)
+  select coalesce(jsonb_agg(jsonb_build_object('to',t.num,'say',t.say) order by t.at),'[]') into r from (
+    select min(u.created_at) at, d.num, string_agg(u.body,E'\n\n' order by u.created_at)||E'\n'||fam.link((array_agg(u.path order by u.created_at))[1]) say
+    from up u join fam.households h on h.id=u.hh cross join lateral (select regexp_replace(h.phone,'\D','','g') n) z cross join lateral (select case when length(z.n)=10 then '+1'||z.n else '+'||z.n end num) d where length(z.n)>=10 group by u.hh, d.num) t;
+  return jsonb_build_object('texts',r);
+end $function$;
+
 drop trigger if exists watch on fam.rsvps;
 create trigger watch after insert or update or delete on fam.rsvps for each row execute function fam.watch();
 drop trigger if exists watch on fam.dishes;
@@ -709,3 +768,5 @@ grant execute on function public.family_api(text,text,jsonb) to anon, authentica
 grant execute on function public.family_reminders(), public.family_outbox_take(int), public.family_outbox_done(uuid,bool,text), public.family_pay_start(text,uuid,text,numeric), public.family_pay_done(text,uuid,text,numeric), public.family_pay_refund(text) to service_role;
 revoke all on function public.family_request_code(text,text) from public;
 grant execute on function public.family_request_code(text,text) to anon, authenticated;
+revoke all on function public.family_texts(text) from public, anon, authenticated;
+grant execute on function public.family_texts(text) to service_role;
