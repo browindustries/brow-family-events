@@ -1,5 +1,5 @@
-import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261226223756';
-import qrcode from './qrcode.min.js?v=20261226223756';
+import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261226224902';
+import qrcode from './qrcode.min.js?v=20261226224902';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -121,6 +121,10 @@ function flow(step = 'seats') {
   };
 }
 
+// Venmo opens with the amount and note already filled in
+function payUrl(n) { const u = safeUrl(S.settings.pay?.url); if (!u) return null; const v = u.match(/^https:\/\/(?:www\.)?venmo\.com\/(?:u\/)?([\w-]+)\/?$/); return v ? `https://venmo.com/${v[1]}?txn=pay&amount=${Number(n).toFixed(2)}&note=${encodeURIComponent(`Brow ${NAMES[ev]}`)}` : u; }
+const payName = () => S.settings.pay?.label || 'the family link';
+
 /* ---------- sections ---------- */
 const V = {
   steps() {
@@ -185,10 +189,10 @@ const V = {
     const pt = (a, r) => `${(150 + Math.sin(a) * r).toFixed(1)},${(150 - Math.cos(a) * r).toFixed(1)}`, a = pct * Math.PI * 2, fill = pct >= 1 ? '<circle cx="150" cy="150" r="116" fill="var(--hot)"/>' : pct > 0 ? `<path d="M150,150 L${pt(0, 116)} A116,116 0 ${pct > .5 ? 1 : 0} 1 ${pt(a, 116)} Z" fill="var(--hot)"/>` : '';
     const crimp = Array.from({ length: 28 }, (_, i) => `<circle cx="${(150 + Math.sin(i / 28 * 6.2832) * 128).toFixed(1)}" cy="${(150 - Math.cos(i / 28 * 6.2832) * 128).toFixed(1)}" r="16.5" fill="#d99a4e"/>`).join('');
     return `<div class="split"><div><h2>Fill the pie</h2><p class="lede">Chip in so one house doesn't carry the whole bill.</p>
-      ${goal ? `<svg class="pie" viewBox="0 0 300 300" role="img" aria-label="${money(sum)} of ${money(goal)} pledged">${crimp}<circle cx="150" cy="150" r="118" fill="#fff"/>${fill}<circle cx="150" cy="150" r="62" fill="#fff"/><g fill="var(--ink)" text-anchor="middle"><text x="150" y="152" font-family="Caprasimo,serif" font-size="34">${money(sum)}</text><text x="150" y="176" font-size="16" font-family="Atkinson,sans-serif">of ${money(goal)}</text></g></svg>` : ''}</div>
+      ${goal ? `<svg class="pie" viewBox="0 0 300 300" role="img" aria-label="${money(sum)} of ${money(goal)} pledged">${crimp}<circle cx="150" cy="150" r="118" fill="#fff"/>${fill}<circle cx="150" cy="150" r="62" fill="#fff"/><g fill="var(--ink)" text-anchor="middle"><text x="150" y="152" font-family="Caprasimo,serif" font-size="34">${money(sum)}</text><text x="150" y="176" font-size="16" font-family="Atkinson,sans-serif">of ${money(goal)}</text></g></svg>` : sum ? `<span class="tally">${money(sum)}</span><p>chipped in so far</p>` : ''}</div>
       <div class="hat"><div><h3>What it pays for</h3><ul class="items" style="margin-top:12px">${items.map(i => `<li><span>${esc(i.name)}</span><b>${money(i.cost)}</b></li>`).join('') || '<li>No costs listed yet.</li>'}</ul></div>
-      <form class="stack" data-form="pledge"><fieldset><legend>We'll put in</legend><div class="amts">${[10, 20, 50, 100].map(n => `<button type="button" data-amt="${n}" aria-pressed="${amount === n}">$${n}</button>`).join('')}</div></fieldset><div class="field"><label for="amt">Or another amount</label><input id="amt" type="number" inputmode="decimal" min="1" max="5000" step="1" placeholder="$"></div>${S.settings.pay?.card ? `<label class="check"><input type="checkbox" id="fee">Cover the card fee too</label><button class="cta" value="card" id="payCard">Pay ${money(amount)} by card</button><button class="link" value="pledge">Pledge now, pay later</button>` : '<button class="cta" value="pledge">Pledge to the pie</button>'}</form>
-      ${ours.length ? `<div><h3>Your share</h3><ul class="items" style="margin-top:12px">${ours.map(p => `<li><span>${p.received ? 'Paid, thank you' : 'Pledged'}${p.received ? '' : ` <button class="link" data-unpledge="${esc(p.id)}">Remove</button>`}</span><b>${money(p.amount)}</b></li>`).join('')}</ul>${ours.some(p => !p.received) ? `<div class="row">${url ? `<a class="cta" target="_blank" rel="noopener" href="${esc(url)}">Pay with ${esc(pay.label || 'the family link')}</a>` : '<p>Bring it on the day, or hand it to the organizer.</p>'}</div>` : ''}</div>` : ''}</div></div>`;
+      <form class="stack" data-form="pledge"><fieldset><legend>We'll put in</legend><div class="amts">${[10, 20, 50, 100].map(n => `<button type="button" data-amt="${n}" aria-pressed="${amount === n}">$${n}</button>`).join('')}</div></fieldset><div class="field"><label for="amt">Or another amount</label><input id="amt" type="number" inputmode="decimal" min="1" max="5000" step="1" placeholder="$"></div>${S.settings.pay?.card ? `<label class="check"><input type="checkbox" id="fee">Cover the card fee too</label><button class="cta" value="card" id="payCard">Pay ${money(amount)} by card</button><button class="link" value="pledge">Pledge now, pay later</button>` : url ? `<a class="cta wide" id="payGo" target="_blank" rel="noopener" href="${esc(payUrl(amount))}">${esc(payName())} ${money(amount)}</a><button class="link" value="pledge">Pledge now, pay later</button>` : '<button class="cta" value="pledge">Pledge to the pie</button>'}</form>
+      ${ours.length ? `<div><h3>Your share</h3><ul class="items" style="margin-top:12px">${ours.map(p => `<li><span>${p.received ? 'Paid, thank you' : 'Waiting on payment'}${p.received ? '' : ` <button class="link" data-unpledge="${esc(p.id)}">Remove</button>`}</span><b>${money(p.amount)}</b></li>`).join('')}</ul>${ours.some(p => !p.received) ? `<div class="row">${url ? `<a class="cta plain" target="_blank" rel="noopener" href="${esc(payUrl(ours.filter(p => !p.received).reduce((n, p) => n + +p.amount, 0)))}">Haven't paid yet? ${esc(payName())} ${money(ours.filter(p => !p.received).reduce((n, p) => n + +p.amount, 0))}</a>` : '<p>Bring it on the day, or hand it to the organizer.</p>'}</div>` : ''}</div>` : ''}</div></div>`;
   },
   cards() {
     const kids = S.kids.map(k => { const n = new Date(); let y = n.getFullYear(), d = new Date(y, k.month - 1, k.day); if (daysTo(d) < 0) d = new Date(++y, k.month - 1, k.day); return { ...k, d, y, left: daysTo(d) }; }).sort((a, b) => a.left - b.left), my = hh(me);
@@ -285,7 +289,7 @@ function go(id) {
 }
 
 /* ---------- actions ---------- */
-function payLabel() { const b = $('#payCard'); if (!b) return; const a = num('amt') || amount; b.textContent = `Pay ${money($('#fee').checked ? Math.ceil((a + .3) / .971 * 100) / 100 : a)} by card`; }
+function payLabel() { const a = num('amt') || amount, v = $('#payGo'); if (v) { v.href = payUrl(a); v.textContent = `${payName()} ${money(a)}`; } const b = $('#payCard'); if (!b) return; b.textContent = `Pay ${money($('#fee').checked ? Math.ceil((a + .3) / .971 * 100) / 100 : a)} by card`; }
 const HOME = 'https://browindustries.github.io/brow-family-events/';
 function invite() { return (PREVIEW ? HOME : location.origin + location.pathname) + '#k=' + encodeURIComponent(S.settings.family_code || ''); }
 let qrMemo = [];
@@ -306,6 +310,11 @@ const val = id => document.getElementById(id).value.trim(), num = id => Number(d
 
 document.addEventListener('click', async e => {
   const l = e.target.closest('a[href^="#"]'); if (l && S && document.getElementById(l.hash.slice(1))) { e.preventDefault(); return go(l.hash.slice(1)); }
+  if (e.target.closest('#payGo')) {
+    const n = num('amt') || amount; if (n < 1 || n > 5000) { e.preventDefault(); return toast('Pick an amount between $1 and $5,000.'); }
+    if (!me || !hh(me)?.reachable) { e.preventDefault(); return void ensure(); }
+    drafts.delete('amt'); return void act('pledge', { event: ev, amount: n }, `${money(n)} added to the pie. Finish it in ${payName()}`);
+  }
   const b = e.target.closest('button'); if (!b || b.closest('#whoBox, #flow')) return; const d = b.dataset; lastBtn = b;
   if (d.ev) { setEvent(d.ev); if (d.go) go(d.go); return; }
   if (d.go) { if (!await ensure()) return; return S.rsvps.some(r => r.hh === me) ? go(d.go) : flow(); }
@@ -400,7 +409,7 @@ hero(); if (saved) { $('#gate').hidden = true; unlock(saved, !inHash).then(async
 }); }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226223756')).then(m => {
+document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226224902')).then(m => {
   scene = m.createTable($('#table'), { still, onSeat: f => { if (!S) return $('#code').focus(); if (f.id === me) return go('rsvp'); toast(f.state === 'yes' ? `${f.name}: ${plural(f.r.adults + f.r.kids, 'person', 'people')} coming` : f.state === 'no' ? `${f.name} can't make it` : `${f.name} hasn't answered yet`); } });
   scene.setTheme(theme(ev)); if (S) render(); else scene.setSeats(null); scene.setSheet($('#flow').open); window.__scene = scene;
 }).catch(e => { console.error('3D table unavailable', e); });

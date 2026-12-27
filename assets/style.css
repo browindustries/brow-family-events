@@ -237,3 +237,4 @@ body:not(.locked) .pitch h1{font-size:clamp(2.3rem,9.6vw,4.6rem)}
 .given{display:flex;justify-content:space-between;align-items:center;gap:16px;background:var(--ground);border-radius:12px;padding:10px 18px}.given strong{font:400 1.5rem/1.15 Caprasimo,Georgia,serif}
 @media(max-width:620px){body:not([data-tab=plan]) .band{padding-top:calc(88px + env(safe-area-inset-top))}.course{margin-top:22px}#tabs a{font-size:.8rem}}
 .saved,.hat{align-content:start}
+a.cta.wide{justify-content:center;margin-top:0}
