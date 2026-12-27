@@ -1,5 +1,5 @@
-import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261227130949';
-import qrcode from './qrcode.min.js?v=20261227130949';
+import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261227132448';
+import qrcode from './qrcode.min.js?v=20261227132448';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -52,7 +52,7 @@ async function quick(action, p, change, done) {
 async function silent(action, p) { try { S = await call(code, action, { hh: me, ...p }); flush(); toast('Saved'); } catch (e) { toast(e.message); render(); } }
 
 /* ---------- household picker ---------- */
-const contactFields = c => `<div class="field"><label for="hEmail">Email</label><input id="hEmail" type="email" autocomplete="email" maxlength="120" required value="${esc(c?.email)}"></div><div class="field"><label for="hPhone">Cell number <span class="opt">(optional)</span></label><input id="hPhone" type="tel" autocomplete="tel" maxlength="30" value="${esc(c?.phone)}"></div><label class="check small" ${S.settings.sms?.on ? '' : 'hidden'}><input type="checkbox" id="hSms" ${c?.sms_ok ? 'checked' : ''}><span>Text us Brow family event updates. A few a year, message rates may apply. Reply STOP to quit.</span></label>`;
+const contactFields = c => `<div class="field"><label for="hEmail">Email</label><input id="hEmail" type="email" autocomplete="email" maxlength="120" required value="${esc(c?.email)}"></div><div class="field"><label for="hPhone">Cell number <span class="opt">(optional)</span></label><input id="hPhone" type="tel" autocomplete="tel" maxlength="30" value="${esc(c?.phone)}"></div><label class="check small" ${S.settings.sms?.on ? '' : 'hidden'}><input type="checkbox" id="hSms" ${c?.sms_ok ? 'checked' : ''}><span>Text us Brow Family event reminders and updates. Up to 2 a day near an event. Message and data rates may apply. Reply STOP to opt out, HELP for help. <a href="texts.html" target="_blank">Privacy and terms</a>.</span></label>`;
 const contactValues = () => ({ email: $('#hEmail').value.trim(), phone: $('#hPhone').value.trim(), sms_ok: $('#hSms').checked && !!$('#hPhone').value.trim() });
 function openBox(html, res) {
   const box = $('#whoBox'); box.innerHTML = html; box.setAttribute('aria-labelledby', 'whoT');
@@ -237,8 +237,11 @@ function toBug() {
 }
 const discordPanel = () => `<div class="panel"><h3>Family Discord</h3>${S.discord ? '<p>Connected. Answers, plan changes and reminders post there by themselves.</p><div class="row"><button class="cta plain" data-do="undiscord">Disconnect</button></div>' : '<p>In Discord on a computer: Server Settings, Integrations, Webhooks, New Webhook. Pick the channel, copy the link and paste it here.</p><form class="inline" style="grid-template-columns:1fr auto;align-items:end" data-form="discord"><div class="field"><label for="dcUrl">Webhook link</label><input id="dcUrl" type="url" autocomplete="off" placeholder="https://discord.com/api/webhooks/" required></div><button class="cta">Connect</button></form>'}</div>`;
 const TEXTS = 'https://brow-family-event-hub.lovable.app/api/public/texts?key=', RUN = 'shortcuts://run-shortcut?name=Family%20Texts';
-const textPanel = () => { const t = S.texts, nums = Object.values(S.contacts).filter(c => tel(c.phone)).length;
-  return `<div class="panel"><h3>Automatic texts</h3>${!t ? '<p>Your iPhone sends them from your own number. The site writes each one.</p><div class="row"><button class="cta" data-do="textson">Turn on texts</button></div>' : `<p>${t.waiting ? `${plural(t.waiting, 'family', 'families')} waiting for a text.` : 'Nothing waiting.'} ${t.last ? `${plural(t.sent, 'text')} picked up, last one ${new Date(t.last).toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' })}.` : ''} ${plural(nums, 'cell number')} saved.</p><div class="row"><a class="cta" href="${RUN}">Send waiting texts now</a><button class="cta plain" data-do="texttest">Text me a test</button></div>
+const textPanel = () => { const t = S.texts, own = S.settings.sms?.via !== 'telnyx', yes = Object.values(S.contacts).filter(c => c.sms_ok && tel(c.phone)).length,
+    pick = t ? `<fieldset class="mode"><legend>Send from</legend><div class="picks two"><label><input type="radio" name="textvia" value="phone" ${own ? 'checked' : ''}>My iPhone</label><label><input type="radio" name="textvia" value="telnyx" ${own ? '' : 'checked'}>Telnyx number</label></div></fieldset>` : '';
+  if (t && !own) return `<div class="panel"><h3>Automatic texts</h3>${pick}<p style="margin-top:12px">${plural(yes, 'family', 'families')} said yes to texts. ${t.waiting ? `${t.waiting} waiting.` : ''}</p>${t.problem ? `<p><b>Last problem:</b> ${esc(t.problem)}</p>` : ''}<div class="row"><button class="cta" data-do="texttest">Text me a test</button><button class="link" data-do="textsoff">${armed === 'textsoff' ? 'Tap again to turn texts off' : 'Turn texts off'}</button></div></div>`;
+  const nums = Object.values(S.contacts).filter(c => tel(c.phone)).length;
+  return `<div class="panel"><h3>Automatic texts</h3>${!t ? '<p>Your iPhone sends them from your own number. The site writes each one.</p><div class="row"><button class="cta" data-do="textson">Turn on texts</button></div>' : `<p>${t.waiting ? `${plural(t.waiting, 'family', 'families')} waiting for a text.` : 'Nothing waiting.'} ${t.last ? `${plural(t.sent, 'text')} picked up, last one ${new Date(t.last).toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit' })}.` : ''} ${plural(nums, 'cell number')} saved.</p>${pick}<div class="row"><a class="cta" href="${RUN}">Send waiting texts now</a><button class="cta plain" data-do="texttest">Text me a test</button></div>
     <details id="o6" ${t.last ? '' : 'open'}><summary>Set up your iPhone</summary><div><ol class="steps6"><li>Open Shortcuts, tap the plus and name it <b>Family Texts</b>.</li><li>Add <b>Get Contents of URL</b> and paste your link.<br><button class="cta plain" data-do="textlink">Copy your link</button></li><li>Add <b>Get Dictionary Value</b>. Get the value for <b>texts</b>.</li><li>Add <b>Repeat with Each</b>.</li><li>Inside the repeat, add <b>Get Dictionary Value</b> for <b>to</b> in Repeat Item.</li><li>Add another <b>Get Dictionary Value</b> for <b>say</b> in Repeat Item.</li><li>Add <b>Send Message</b>. The message is the <b>say</b> value, the recipient is the <b>to</b> value. Turn off Show When Run.</li><li>In the Automation tab, add <b>Time of Day</b>, daily at 10:00 AM, <b>Run Immediately</b>, and pick Family Texts. Add a second one for 6:00 PM.</li></ol><button class="link" data-do="textsoff">${armed === 'textsoff' ? 'Tap again to turn texts off' : 'Turn texts off'}</button></div></details>`}</div>`; };
 const link = path => invite() + (path ? '&go=' + path : '');
 function bugPanel() {
@@ -373,7 +376,7 @@ document.addEventListener('click', async e => {
     case 'numbers': { const o = $('#o5'); o.open = true; scrollTo({ top: o.getBoundingClientRect().top + scrollY - $('header').offsetHeight - 8 }); return; }
     case 'textson': return void act('texts', { on: true }, 'Texts are on. Set up your iPhone next.');
     case 'textsoff': if (arm('textsoff')) act('texts', { on: false }, 'Texts are off'); return;
-    case 'texttest': return void act('text_test', {}, 'Test ready. Tap Send waiting texts now.');
+    case 'texttest': return void act('text_test', {}, S.settings.sms?.via === 'telnyx' ? 'Test sent. Give it a minute.' : 'Test ready. Tap Send waiting texts now.');
     case 'textlink': try { await navigator.clipboard.writeText(TEXTS + S.texts.key); toast('Link copied. Keep it to yourself.'); } catch { toast('Copy did not work. Try again.'); } return;
     case 'undiscord': return void act('set_discord', { url: '' }, 'Discord disconnected');
     case 'inviteall': { const x = await act('invite_all', { event: ev }); if (x) toast(x.queued ? `${plural(x.queued, 'invite')} on the way` : 'They already have the invite'); return; }
@@ -439,6 +442,7 @@ document.addEventListener('change', e => { const i = e.target, row = i.closest('
   if (row) return void silent('edit_dish', { id: row.dataset.dishRow, name: $('input', row).value.trim(), course: row.dataset.course, hh: $('select', row).value || null });
   const con = i.closest('[data-contact]'); if (con) { const id = con.dataset.contact, [ph, em] = $$('input', con); if (!em.checkValidity()) return toast('That email does not look right.'); return void silent('household', { hh: id, name: hh(id).name, phone: ph.value.trim(), ...(em.value.trim() && { email: em.value.trim() }) }); }
   if (i.id === 'fill') return void act('food_fill', { event: ev, days: i.value }, i.value === '0' ? 'Off. Open dishes stay open.' : 'Deadline set');
+  if (i.name === 'textvia') return void act('texts', { on: true, via: i.value }, i.value === 'telnyx' ? 'Texts go out from your Telnyx number' : 'Texts go out from your iPhone');
   if (i.name === 'nagmode') return void act('nag_mode', { event: ev, mode: i.value }, i.value === 'relentless' ? 'They will regret not answering' : 'Going easy on them');
   const hd = i.closest('[data-heads]'); if (hd) { const [a, k, al] = $$('input', hd), adults = +a.value || 0, kids = +k.value || 0; if (adults + kids < 1) return toast('Add at least one person.'); return void silent('mark', { hh: hd.dataset.heads, event: ev, status: hd.dataset.status, adults, kids, diet: al.value.trim() }).then(() => { hero(); scene?.setSeats(families()); }); }
   if (i.dataset.candy) return void silent('kid_candy', { id: i.dataset.candy, candy: i.value.trim() });
@@ -464,7 +468,7 @@ hero(); if (saved) { $('#gate').hidden = true; unlock(saved, !inHash).then(async
 }); }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261227130949')).then(m => {
+document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261227132448')).then(m => {
   scene = m.createTable($('#table'), { still, onSeat: f => { if (!S) return $('#code').focus(); if (f.id === me) return go('rsvp'); toast(f.state === 'yes' ? `${f.name}: ${plural(f.r.adults + f.r.kids, 'person', 'people')} coming` : f.state === 'no' ? `${f.name} can't make it` : f.state === 'maybe' ? `${f.name} might come` : `${f.name} hasn't answered yet`); } });
   scene.setTheme(theme(ev)); if (S) render(); else scene.setSeats(null); scene.setSheet($('#flow').open); window.__scene = scene;
 }).catch(e => { console.error('3D table unavailable', e); });
