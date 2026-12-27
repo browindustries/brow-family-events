@@ -2,7 +2,7 @@
 import * as T from './three/three.min.js';
 
 const SEATS = 24, GAP = 1.5, TABLE_W = 3, TOP = 1.5;
-const PAINT = ['#b3163a', '#1f6f78', '#f2efe6', '#4d7a35', '#e2602c', '#2f4f9e', '#7a2e63'], MAYBE = '#ffd21f';
+const PAINT = ['#b3163a', '#1f6f78', '#e07a9b', '#4d7a35', '#e2602c', '#2f4f9e', '#7a2e63'], MAYBE = '#ffd21f';
 export const THEMES = {
   thanksgiving: { ground: '#f4b52e', check: '#b3163a', sun: '#fff0cf', sky: '#ffe9b8', bounce: '#c67a1e' },
   christmas: { ground: '#bfe0ea', check: '#0f5a4e', sun: '#ffffff', sky: '#f3fbff', bounce: '#7fb0c0' },
@@ -18,7 +18,7 @@ function gingham(color) {
 }
 function nameCard(name, color) {
   const c = document.createElement('canvas'); c.width = 512; c.height = 208; const g = c.getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, 512, 208); g.fillStyle = color === '#f2efe6' ? '#1f6f78' : color; g.fillRect(0, 180, 512, 28);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 512, 208); g.fillStyle = color; g.fillRect(0, 180, 512, 28);
   g.fillStyle = '#2b0a16'; g.textAlign = 'center'; g.textBaseline = 'middle';
   const words = name.split(' '), cuts = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')]).sort((a, b) => Math.max(a[0].length, a[1].length) - Math.max(b[0].length, b[1].length));
   const lines = name.length > 13 && cuts.length ? cuts[0] : [name];
