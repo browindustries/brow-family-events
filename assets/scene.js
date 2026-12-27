@@ -128,7 +128,7 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
   const fall = Array.from({ length: N * 2 }, (_, i) => { if (i < N) leaves.setColorAt(i, new T.Color(['#b3163a', '#d9471f', '#e2782c', '#8f3b12', '#fff1d8'][i % 5])); return { x: (rnd() - .5) * 26, y: rnd() * 13, z: 9 - rnd() * 32, v: .5 + rnd() * .7, r: rnd() * 6 }; }); scene.add(leaves, snow);
 
   // state
-  let theme = TH, mix = 0, raf = 0, last = 0, clock = 0, visible = true, scroll = 0, px = 0, py = 0, cx = 0, cy = 0, W = 1, H = 1, wide = false;
+  let theme = TH, mix = 0, raf = 0, last = 0, clock = 0, visible = true, scroll = 0, px = 0, py = 0, cx = 0, cy = 0, W = 1, H = 1, wide = false, sheet = 0, sheetGoal = 0;
   const cA = new T.Color(THEMES[TH].ground), cB = new T.Color(THEMES[CH].ground), bA = new T.Color(THEMES[TH].bounce), bB = new T.Color(THEMES[CH].bounce), dummy = new T.Object3D(), look = new T.Vector3(), bareC = new T.Color(bare), pc = new T.Color();
   const pop = t => t <= 0 ? .0001 : t >= 1 ? 1 : 1 + 2.4 * Math.pow(t - 1, 3) + 1.4 * Math.pow(t - 1, 2);
 
@@ -151,11 +151,13 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
       if (i < N) { dummy.scale.setScalar(Math.max(.0001, 1 - mix * 1.6)); dummy.updateMatrix(); leaves.setMatrixAt(i, dummy.matrix); } dummy.scale.setScalar(Math.max(.0001, mix * 1.6 - .6)); dummy.updateMatrix(); snow.setMatrixAt(i, dummy.matrix); });
     leaves.instanceMatrix.needsUpdate = snow.instanceMatrix.needsUpdate = true;
     cx += (px - cx) * Math.min(1, dt * 3); cy += (py - cy) * Math.min(1, dt * 3);
+    if (sheet !== sheetGoal) { sheet = still ? sheetGoal : sheet + Math.sign(sheetGoal - sheet) * Math.min(Math.abs(sheetGoal - sheet), dt * 2.4); offset(); }
     const tall = H > W, s = scroll; cam.position.set(cx * 1.4 + (tall ? 0 : -1.4), (tall ? 8.6 : 5.6) - s * 1.6 - cy * .5, (tall ? 17.5 : 12.4) - s * 9); look.set(cx * .3, tall ? 1.4 : 1.7, (tall ? -2 : -3.5) - s * 5); cam.lookAt(look);
   }
+  function offset() { const e = sheet * sheet * (3 - 2 * sheet); cam.setViewOffset(W, H, wide ? -W * .2 : 0, H > W ? H * (-.16 + e * .44) : 0, W, H); }
   function frame(now) { raf = 0; const dt = Math.min(.05, (now - last) / 1000 || .016); last = now; pose(dt); renderer.render(scene, cam); if (visible && !still) raf = requestAnimationFrame(frame); }
   const kick = () => { if (!raf && visible) raf = requestAnimationFrame(frame); };
-  function resize() { W = canvas.clientWidth || 1; H = canvas.clientHeight || 1; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, W < 700 ? 2 : 1.6)); renderer.setSize(W, H, false); cam.aspect = W / H; cam.fov = H > W ? 40 : 38; wide = W >= 900; leftLights.visible = !wide; tree.userData.s = H > W ? .78 : 1.45; barn.position.set(H > W ? -9.5 : -7.6, 0, H > W ? -27 : -23); barn.scale.setScalar(H > W ? .9 : 1.25); cam.setViewOffset(W, H, wide ? -W * .2 : 0, H > W ? -H * .16 : 0, W, H); cam.updateProjectionMatrix(); kick(); }
+  function resize() { W = canvas.clientWidth || 1; H = canvas.clientHeight || 1; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, W < 700 ? 2 : 1.6)); renderer.setSize(W, H, false); cam.aspect = W / H; cam.fov = H > W ? 40 : 38; wide = W >= 900; leftLights.visible = !wide; tree.userData.s = H > W ? .78 : 1.45; barn.position.set(H > W ? -9.5 : -7.6, 0, H > W ? -27 : -23); barn.scale.setScalar(H > W ? .9 : 1.25); offset(); cam.updateProjectionMatrix(); kick(); }
   const ro = new ResizeObserver(resize); ro.observe(canvas);
   const io = new IntersectionObserver(e => { visible = e[0].isIntersecting && !document.hidden; if (visible) kick(); }); io.observe(canvas);
   document.addEventListener('visibilitychange', () => { visible = !document.hidden && canvas.getBoundingClientRect().bottom > 0; if (visible) { last = performance.now(); kick(); } });
@@ -166,6 +168,7 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
 
   return {
     setTheme(t) { theme = t; kick(); },
+    setSheet(on) { sheetGoal = on ? 1 : 0; kick(); },
     setScroll(v) { scroll = v; if (still) kick(); },
     // list: [{ name, id }], the viewer's own household first so they always see their own card
     setSeats(list) {

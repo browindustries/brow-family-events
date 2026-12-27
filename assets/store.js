@@ -9,3 +9,11 @@ export async function call(code, action, p) {
   if (j?.error) throw new Error(j.error);
   return j;
 }
+// The mail, text and card payment service. It only sends what the database has already queued.
+const SERVER = 'https://brow-family-event-hub.lovable.app';
+let t; export function flush() { if (!SERVER) return; clearTimeout(t); t = setTimeout(() => fetch(`${SERVER}/api/public/send`, { method: 'POST' }).catch(() => {}), 2500); }
+export async function pay(p) {
+  let r; try { r = await fetch(`${SERVER}/api/public/pay`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }); } catch { throw new Error('No connection. Check your signal and try again.'); }
+  const j = await r.json().catch(() => null); if (!j?.url || !/^https:\/\/checkout\.stripe\.com\//.test(j.url)) throw new Error(j?.error || 'Card payments are not available right now. Pledge and pay later.');
+  return j.url;
+}
