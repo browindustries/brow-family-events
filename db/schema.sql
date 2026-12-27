@@ -24,7 +24,24 @@ alter table fam.households add column if not exists sms_ok bool not null default
 alter table fam.pledges add column if not exists method text not null default 'pledge', add column if not exists stripe_ref text;
 create unique index if not exists pledges_stripe on fam.pledges(stripe_ref) where stripe_ref is not null;
 create table if not exists fam.outbox(id uuid primary key default gen_random_uuid(), key text unique not null, channel text not null check (channel in ('email','sms')), hh uuid references fam.households on delete cascade, subject text, body text not null, label text, path text, status text not null default 'queued' check (status in ('queued','sending','sent','failed')), tries int not null default 0, error text, send_after timestamptz not null default now(), taken_at timestamptz, created_at timestamptz not null default now());
+create table if not exists fam.asks(ip text, email text, at timestamptz default now());
+alter table fam.rsvps drop constraint if exists rsvps_event_check;
+alter table fam.rsvps add constraint rsvps_event_check check (event in ('christmas2026','thanksgiving','christmas'));
+alter table fam.gifts add column if not exists event text not null default 'christmas';
+drop index if exists fam.gifts_name;
+create unique index if not exists gifts_event_name on fam.gifts(event, lower(name));
 
+CREATE OR REPLACE FUNCTION fam.assign(h uuid, ev text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  if coalesce((select s.v->>'food' from fam.settings s where s.k=ev),'pick') <> 'auto' then return; end if;
+  if not exists(select 1 from fam.rsvps r where r.hh=h and r.event=ev and r.status='yes') or exists(select 1 from fam.dishes d where d.hh=h and d.event=ev) then return; end if;
+  update fam.dishes set hh=h where id=(select d.id from fam.dishes d where d.event=ev and d.hh is null order by d.pos limit 1 for update skip locked);
+end $function$
+;
 
 CREATE OR REPLACE FUNCTION fam.confirm(h uuid)
  RETURNS void
@@ -35,7 +52,7 @@ declare msg text;
 begin
   delete from fam.outbox where hh=h and key like 'rsvp:%' and status='queued';
   if (select count(*) from fam.outbox where hh=h and key like 'rsvp:%' and created_at > now()-interval '1 day') >= 4 then return; end if;
-  select string_agg(fam.pretty(r.event)||': '||case r.status when 'yes' then (r.adults+r.kids)||case when r.adults+r.kids=1 then ' seat' else ' seats' end||' saved' when 'maybe' then 'you are a maybe' else 'you can''t make it' end, E'\n' order by r.event desc) into msg from fam.rsvps r where r.hh=h;
+  select string_agg(fam.pretty(r.event)||': '||case r.status when 'yes' then (r.adults+r.kids)||case when r.adults+r.kids=1 then ' seat' else ' seats' end||' saved' when 'maybe' then 'you are a maybe' else 'you can''t make it' end||coalesce('. Bringing '||(select string_agg(d.name,', ' order by d.pos) from fam.dishes d where d.hh=h and d.event=r.event),''), E'\n' order by (select q.v->>'date' from fam.settings q where q.k=r.event)) into msg from fam.rsvps r where r.hh=h;
   if msg is null then return; end if;
   msg := 'Here is what we have for '||(select name from fam.households where id=h)||E'.\n\n'||msg;
   perform fam.mail(h,'rsvp:'||h||':'||extract(epoch from clock_timestamp())::bigint,'Your chairs are at the table',msg,'See the plan','',interval '2 minutes');
@@ -62,7 +79,19 @@ CREATE OR REPLACE FUNCTION fam.pretty(ev text)
  LANGUAGE sql
  STABLE
  SET search_path TO ''
-AS $function$ select initcap(ev)||' on '||to_char((v->>'date')::date,'FMDay, FMMonth FMDD') from fam.settings where k=ev $function$
+AS $function$ select fam.title(ev)||' on '||to_char((v->>'date')::date,'FMDay, FMMonth FMDD') from fam.settings where k=ev $function$
+;
+
+CREATE OR REPLACE FUNCTION fam.release(h uuid, ev text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  if exists(select 1 from fam.rsvps r where r.hh=h and r.event=ev and r.status='no') then
+    delete from fam.dishes where hh=h and event=ev and extra; update fam.dishes set hh=null where hh=h and event=ev; update fam.rooms set guest=null where guest=h and event=ev;
+  end if;
+end $function$
 ;
 
 CREATE OR REPLACE FUNCTION fam.sms(h uuid, k text, msg text)
@@ -70,6 +99,14 @@ CREATE OR REPLACE FUNCTION fam.sms(h uuid, k text, msg text)
  LANGUAGE sql
  SET search_path TO ''
 AS $function$ insert into fam.outbox(key,channel,hh,body) select k||':sms','sms',x.id,msg from fam.households x where x.id=h and x.phone is not null and x.sms_ok and exists(select 1 from fam.settings s where s.k='sms' and (s.v->>'on')::bool) on conflict (key) do nothing $function$
+;
+
+CREATE OR REPLACE FUNCTION fam.title(ev text)
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$ select coalesce(v->>'title',initcap(ev)) from fam.settings where k=ev $function$
 ;
 
 CREATE OR REPLACE FUNCTION public.family_api(code text, action text, p jsonb DEFAULT '{}'::jsonb)
@@ -86,7 +123,7 @@ begin
   select c.role into r from fam.codes c where c.hash = extensions.crypt(regexp_replace(lower(coalesce(code,'')),'[^a-z0-9]','','g'), c.hash) limit 1;
   if r is null then insert into fam.tries(ip) values (addr); return jsonb_build_object('error','That code is not right. Check the family text and try again.'); end if;
   org := r = 'organizer';
-  if ev is not null and ev not in ('thanksgiving','christmas') then raise exception 'Unknown event.'; end if;
+  if ev is not null and ev not in ('christmas2026','thanksgiving','christmas') then raise exception 'Unknown event.'; end if;
   if action in ('rsvp','vote','claim','add_dish','pledge','join_gift','add_kid','card','add_room','room') and (h is null or not exists(select 1 from fam.households where id = h)) then
     raise exception 'Tell us which household you are first.'; end if;
 
@@ -99,7 +136,7 @@ begin
     else
       select id into h from fam.households where lower(name) = lower(trim(p->>'name'));
       if h is not null then raise exception 'That household is already on the list. Tap its name above.'; end if;
-      if not p ? 'email' then raise exception 'Add an email so we can reach you.'; end if;
+      if not p ? 'email' and not org then raise exception 'Add an email so we can reach you.'; end if;
       insert into fam.households(name,sms_ok,email,phone) values (trim(p->>'name'),coalesce((p->>'sms_ok')::bool,false),left(lower(trim(p->>'email')),120),nullif(left(trim(p->>'phone'),30),'')) returning id into h;
     end if;
     res := jsonb_build_object('hh', h);
@@ -107,6 +144,14 @@ begin
     insert into fam.rsvps(hh,event,status,adults,kids,need_bed,beds,diet,note)
     values (h,ev,p->>'status',coalesce((p->>'adults')::int,0),coalesce((p->>'kids')::int,0),coalesce((p->>'need_bed')::bool,false),coalesce((p->>'beds')::int,0),left(p->>'diet',200),left(p->>'note',300))
     on conflict (hh,event) do update set status=excluded.status, adults=excluded.adults, kids=excluded.kids, need_bed=excluded.need_bed, beds=excluded.beds, diet=excluded.diet, note=excluded.note;
+    perform fam.release(h,ev); perform fam.assign(h,ev); perform fam.confirm(h);
+  elsif action = 'rsvp_all' then
+    if h is null or not exists(select 1 from fam.households where id = h) then raise exception 'Tell us which household you are first.'; end if;
+    for g in select y->>'event' as e, y->>'status' as st from jsonb_array_elements(p->'list') y limit 5 loop
+      insert into fam.rsvps(hh,event,status,adults,kids,need_bed,diet) values (h,g.e,g.st,coalesce((p->>'adults')::int,0),coalesce((p->>'kids')::int,0),coalesce((p->>'need_bed')::bool,false),left(p->>'diet',200))
+      on conflict (hh,event) do update set status=excluded.status, adults=excluded.adults, kids=excluded.kids, need_bed=excluded.need_bed, diet=excluded.diet;
+      perform fam.release(h,g.e); perform fam.assign(h,g.e);
+    end loop;
     perform fam.confirm(h);
   elsif action = 'vote' then
     delete from fam.votes where hh = h and event = ev;
@@ -119,6 +164,15 @@ begin
       delete from fam.dishes where id = (p->>'id')::uuid and hh = h and extra;
       update fam.dishes set hh = null where id = (p->>'id')::uuid and hh = h;
     end if;
+    if exists(select 1 from fam.outbox where hh = h and key like 'rsvp:%' and status = 'queued') then perform fam.confirm(h); end if;
+  elsif action = 'swap' then
+    select d.id, d.event, d.pos into g from fam.dishes d where d.id = (p->>'id')::uuid and d.hh = h and not d.extra;
+    if g.id is null then raise exception 'That dish is not yours anymore.'; end if;
+    -- walk forward through the open dishes, then start over
+    ids := array(select d.id from fam.dishes d where d.event = g.event and d.hh is null order by (d.pos < g.pos), d.pos limit 1);
+    if ids[1] is null then raise exception 'Nothing else is open right now.'; end if;
+    update fam.dishes set hh = null where id = g.id; update fam.dishes set hh = h where id = ids[1] and hh is null;
+    if exists(select 1 from fam.outbox where hh = h and key like 'rsvp:%' and status = 'queued') then perform fam.confirm(h); end if;
   elsif action = 'add_dish' then
     if (select count(*) from fam.dishes) > 400 then raise exception 'The menu is full.'; end if;
     insert into fam.dishes(event,course,name,hh,extra) values (ev,left(p->>'course',30),trim(p->>'name'),h,true);
@@ -128,10 +182,11 @@ begin
   elsif action = 'unpledge' then
     delete from fam.pledges where id = (p->>'id')::uuid and hh = h and not received;
   elsif action = 'join_gift' then
-    if exists(select 1 from fam.gifts where gives_to is not null) then raise exception 'Names are already drawn. Ask the organizer to redraw.'; end if;
+    if ev is null then raise exception 'Unknown event.'; end if;
+    if exists(select 1 from fam.gifts where event = ev and gives_to is not null) then raise exception 'Names are already drawn. Ask the organizer to redraw.'; end if;
     if coalesce(p->>'pin','') !~ '^\d{4}$' then raise exception 'Your PIN needs to be 4 numbers.'; end if;
-    if exists(select 1 from fam.gifts where lower(name) = lower(trim(p->>'name'))) then raise exception 'That name is already in the hat.'; end if;
-    insert into fam.gifts(hh,name,wish,pin) values (h,trim(p->>'name'),left(p->>'wish',300),extensions.crypt(p->>'pin',extensions.gen_salt('bf',6)));
+    if exists(select 1 from fam.gifts where event = ev and lower(name) = lower(trim(p->>'name'))) then raise exception 'That name is already in the hat.'; end if;
+    insert into fam.gifts(event,hh,name,wish,pin) values (ev,h,trim(p->>'name'),left(p->>'wish',300),extensions.crypt(p->>'pin',extensions.gen_salt('bf',6)));
   elsif action = 'reveal' then
     select * into g from fam.gifts where id = (p->>'id')::uuid;
     if g.fails >= 8 then raise exception 'Too many wrong PINs. Ask the organizer to unlock this name.'; end if;
@@ -166,6 +221,20 @@ begin
   elsif not org then raise exception 'Only the organizer can do that.';
   elsif action = 'set' then
     insert into fam.settings values (p->>'k', p->'v') on conflict (k) do update set v = excluded.v;
+  elsif action = 'mark' then
+    if p->>'status' = 'none' then delete from fam.rsvps where hh = h and event = ev;
+    else insert into fam.rsvps(hh,event,status,adults) values (h,ev,p->>'status',case p->>'status' when 'no' then 0 else 1 end) on conflict (hh,event) do update set status = excluded.status, adults = case when excluded.status = 'yes' and fam.rsvps.adults + fam.rsvps.kids = 0 then 1 else fam.rsvps.adults end; end if;
+    perform fam.release(h,ev); perform fam.assign(h,ev);
+  elsif action = 'food_mode' then
+    if p->>'mode' not in ('pick','auto') then raise exception 'Unknown choice.'; end if;
+    update fam.settings set v = v || jsonb_build_object('food',p->>'mode') where k = ev;
+    for g in select q.hh from fam.rsvps q join fam.households o on o.id = q.hh where q.event = ev and q.status = 'yes' order by o.created_at loop perform fam.assign(g.hh,ev); end loop;
+  elsif action = 'share_rest' then
+    for g in select d.id from fam.dishes d where d.event = ev and d.hh is null order by d.pos loop
+      update fam.dishes set hh = (select q.hh from fam.rsvps q where q.event = ev and q.status = 'yes' order by (select count(*) from fam.dishes z where z.hh = q.hh and z.event = ev)::numeric / greatest(q.adults,1), q.adults desc, q.hh limit 1) where id = g.id;
+    end loop;
+  elsif action = 'edit_dish' then
+    update fam.dishes set name = trim(p->>'name'), course = left(trim(p->>'course'),30), hh = h, extra = false where id = (p->>'id')::uuid;
   elsif action = 'fund_item' then
     insert into fam.fund_items(event,name,cost) values (ev,trim(p->>'name'),(p->>'cost')::numeric);
   elsif action = 'menu_item' then
@@ -176,7 +245,7 @@ begin
     update fam.gifts set fails = 0 where id = (p->>'id')::uuid;
   elsif action = 'remove' then
     if p->>'what' in ('fund_items','dishes','pledges','gifts','kids','households','rooms') then
-      if p->>'what' in ('gifts','households') and exists(select 1 from fam.gifts where gives_to is not null) then raise exception 'Undo the name draw first, then remove them.'; end if;
+      if p->>'what' in ('gifts','households') and exists(select 1 from fam.gifts q where q.gives_to is not null and (p->>'id')::uuid in (q.id,q.gives_to,q.hh)) then raise exception 'Undo the name draw first, then remove them.'; end if;
       execute format('delete from fam.%I where id = $1', p->>'what') using (p->>'id')::uuid;
     end if;
   elsif action = 'broadcast' then
@@ -187,10 +256,10 @@ begin
       if (p->>'sms')::bool then perform fam.sms(g.id,'cast:'||(p->>'nonce')||':'||g.id,'Brow Family: '||left(p->>'body',400)); end if;
     end loop;
     res := jsonb_build_object('queued',(select count(*) from fam.outbox where key like 'cast:'||(p->>'nonce')||':%'));
-  elsif action = 'undraw' then update fam.gifts set gives_to = null where true;
+  elsif action = 'undraw' then update fam.gifts set gives_to = null where event = ev;
   elsif action = 'draw' then
-    if exists(select 1 from fam.gifts where gives_to is not null) then raise exception 'Names are already drawn. Undo the draw first.'; end if;
-    select array_agg(id order by id) into ids from fam.gifts; n := coalesce(array_length(ids,1),0);
+    if exists(select 1 from fam.gifts where event = ev and gives_to is not null) then raise exception 'Names are already drawn. Undo the draw first.'; end if;
+    select array_agg(id order by id) into ids from fam.gifts where event = ev; n := coalesce(array_length(ids,1),0);
     if n < 3 then raise exception 'You need at least 3 names in the hat.'; end if;
     ok := false;
     for i in 1..3000 loop
@@ -201,7 +270,7 @@ begin
     end loop;
     if not ok then raise exception 'The draw did not work out. Try again.'; end if;
     update fam.gifts f set gives_to = t.b from unnest(ids,perm) as t(a,b) where f.id = t.a;
-    perform fam.mail(q.hh,'drawn:'||q.hh||':'||extract(epoch from now())::bigint,'Names are drawn','The hat is empty. Tap your name and enter your PIN to see who you are buying for.','See who I have','gifts') from (select distinct hh from fam.gifts) q;
+    perform fam.mail(q.hh,'drawn:'||q.hh||':'||extract(epoch from now())::bigint,'Names are drawn','The hat is empty. Tap your name and enter your PIN to see who you are buying for.','See who I have','gifts') from (select distinct hh from fam.gifts where event = ev) q;
   else raise exception 'Unknown action.';
   end if;
 
@@ -217,9 +286,9 @@ begin
     'dishes', (select coalesce(jsonb_agg(to_jsonb(x) order by pos),'[]') from fam.dishes x),
     'fund_items', (select coalesce(jsonb_agg(to_jsonb(x) order by pos),'[]') from fam.fund_items x),
     'pledges', (select coalesce(jsonb_agg(to_jsonb(x) order by created_at),'[]') from fam.pledges x),
-    'gifts', (select coalesce(jsonb_agg(jsonb_build_object('id',id,'hh',hh,'name',name,'locked',fails>=8) order by name),'[]') from fam.gifts),
+    'gifts', (select coalesce(jsonb_agg(jsonb_build_object('id',id,'event',event,'hh',hh,'name',name,'locked',fails>=8) order by name),'[]') from fam.gifts),
     'log', case when org then (select jsonb_build_object('sent',count(*) filter (where status='sent'),'waiting',count(*) filter (where status in ('queued','sending')),'failed',count(*) filter (where status='failed'),'error',max(error) filter (where status='failed')) from fam.outbox) end,
-    'drawn', exists(select 1 from fam.gifts where gives_to is not null),
+    'drawn', (select coalesce(jsonb_agg(distinct event),'[]') from fam.gifts where gives_to is not null),
     'kids', (select coalesce(jsonb_agg(to_jsonb(x)),'[]') from fam.kids x),
     'cards', (select coalesce(jsonb_agg(to_jsonb(x)),'[]') from fam.cards x));
 exception
@@ -260,7 +329,7 @@ CREATE OR REPLACE FUNCTION public.family_pay_done(ref text, hh uuid, event text,
 AS $function$
 begin
   insert into fam.pledges(event,hh,amount,received,method,stripe_ref) values (family_pay_done.event,family_pay_done.hh,family_pay_done.amount,true,'card',ref) on conflict do nothing;
-  if found then perform fam.mail(family_pay_done.hh,'paid:'||ref,'Thank you for chipping in','We got your $'||to_char(family_pay_done.amount,'FM9,990.00')||' for '||initcap(family_pay_done.event)||'. It takes a real load off whoever hosts.','See the pie','fund'); end if;
+  if found then perform fam.mail(family_pay_done.hh,'paid:'||ref,'Thank you for chipping in','We got your $'||to_char(family_pay_done.amount,'FM9,990.00')||' for '||fam.title(family_pay_done.event)||'. It takes a real load off whoever hosts.','See the pie','fund'); end if;
 end $function$
 ;
 
@@ -282,7 +351,7 @@ declare s jsonb := public.family_api(code,'state',jsonb_build_object('hh',hh)); 
 begin
   if s ? 'error' then return jsonb_build_object('error',s->>'error'); end if;
   select * into h from fam.households x where x.id=family_pay_start.hh; if h.id is null then return jsonb_build_object('error','Tell us which household you are first.'); end if;
-  if event not in ('thanksgiving','christmas') or amount<1 or amount>5000 then return jsonb_build_object('error','Pick an amount between $1 and $5,000.'); end if;
+  if event not in ('christmas2026','thanksgiving','christmas') or amount<1 or amount>5000 then return jsonb_build_object('error','Pick an amount between $1 and $5,000.'); end if;
   return jsonb_build_object('household',h.name,'email',h.email);
 end $function$
 ;
@@ -296,22 +365,22 @@ AS $function$
 declare today date := (now() at time zone 'America/Indiana/Indianapolis')::date; ev text; s jsonb; d date; n int; h record; c record; before int; bd date; y int;
 begin
   select count(*) into before from fam.outbox;
-  foreach ev in array array['thanksgiving','christmas'] loop
+  foreach ev in array array['christmas2026','thanksgiving','christmas'] loop
     select v into s from fam.settings where k=ev; d := (s->>'date')::date; n := d-today;
     for h in select x.*, r.status, r.adults, r.kids, r.need_bed from fam.households x left join fam.rsvps r on r.hh=x.id and r.event=ev loop
-      if h.status is null and n in (60,30,14) then
-        perform fam.mail(h.id,'nudge:'||ev||':'||n||':'||h.id,'Are you coming to '||initcap(ev)||'?',fam.pretty(ev)||E' is getting close and your chair is still empty.\n\nIt takes about a minute to answer.','Save our seats','rsvp');
+      if h.status is null and n in (60,30,14,7) then
+        perform fam.mail(h.id,'nudge:'||ev||':'||n||':'||h.id,'Are you coming to '||fam.title(ev)||'?',fam.pretty(ev)||E' is getting close and your chair is still empty.\n\nIt takes about a minute to answer.','Save our seats','rsvp');
         if n=14 then perform fam.sms(h.id,'nudge:'||ev||':'||n||':'||h.id,'Brow Family: are you coming to '||fam.pretty(ev)||'? Save your seats: '||fam.link('rsvp')); end if;
       end if;
-      if h.status='yes' and n in (21,10) and not exists(select 1 from fam.dishes q where q.hh=h.id and q.event=ev) and exists(select 1 from fam.dishes q where q.hh is null and q.event=ev) then
-        perform fam.mail(h.id,'dish:'||ev||':'||n||':'||h.id,'What are you bringing to '||initcap(ev)||'?',(select 'Still open: '||string_agg(q.name,', ' order by q.pos) from fam.dishes q where q.hh is null and q.event=ev)||'.','Pick a dish','menu');
+      if h.status='yes' and n in (21,10,7) and not coalesce((select t.v->ev ? 'menu' from fam.settings t where t.k='tabs'),false) and not exists(select 1 from fam.dishes q where q.hh=h.id and q.event=ev) and exists(select 1 from fam.dishes q where q.hh is null and q.event=ev) then
+        perform fam.mail(h.id,'dish:'||ev||':'||n||':'||h.id,'What are you bringing to '||fam.title(ev)||'?',(select 'Still open: '||string_agg(q.name,', ' order by q.pos) from fam.dishes q where q.hh is null and q.event=ev)||'.','Pick a dish','menu');
       end if;
       if h.status in ('yes','maybe') and n=5 then
-        perform fam.mail(h.id,'week:'||ev||':'||h.id,initcap(ev)||' is this Saturday',concat_ws(E'\n\n',fam.pretty(ev)||coalesce(', doors open at '||to_char((nullif(s->>'start',''))::time,'FMHH12:MI AM'),'')||'.',nullif(concat_ws(E'\n',nullif(s->>'host',''),nullif(s->>'address',''),nullif(s->>'notes','')),''),nullif(s->>'plan',''),(select 'You are bringing: '||string_agg(q.name,', ' order by q.pos) from fam.dishes q where q.hh=h.id and q.event=ev),(select string_agg(case when m.guest=h.id then 'You are staying with '||o.name else g.name||' is staying with you' end,E'\n') from fam.rooms m join fam.households o on o.id=m.hh join fam.households g on g.id=m.guest where m.event=ev and h.id in (m.hh,m.guest))),'Get directions','day');
+        perform fam.mail(h.id,'week:'||ev||':'||h.id,fam.title(ev)||' is this Saturday',concat_ws(E'\n\n',fam.pretty(ev)||coalesce(', doors open at '||to_char((nullif(s->>'start',''))::time,'FMHH12:MI AM'),'')||'.',nullif(concat_ws(E'\n',nullif(s->>'host',''),nullif(s->>'address',''),nullif(s->>'notes','')),''),nullif(s->>'plan',''),(select 'You are bringing: '||string_agg(q.name,', ' order by q.pos) from fam.dishes q where q.hh=h.id and q.event=ev),(select string_agg(case when m.guest=h.id then 'You are staying with '||o.name else g.name||' is staying with you' end,E'\n') from fam.rooms m join fam.households o on o.id=m.hh join fam.households g on g.id=m.guest where m.event=ev and h.id in (m.hh,m.guest))),'Get directions','day');
       end if;
-      if h.status='yes' and n=1 then perform fam.sms(h.id,'eve:'||ev||':'||h.id,'Brow Family: '||initcap(ev)||' is tomorrow'||coalesce(' at '||to_char((nullif(s->>'start',''))::time,'FMHH12:MI AM'),'')||coalesce(', '||nullif(s->>'address',''),'')||'. '||fam.link('day')); end if;
-      if ev='thanksgiving' and n=12 and not exists(select 1 from fam.gifts q where q.hh=h.id) and not exists(select 1 from fam.gifts q where q.gives_to is not null) then
-        perform fam.mail(h.id,'hat:'||h.id,'Get your name in the hat','Names get drawn for the gift exchange at Thanksgiving. Add everyone in your house who wants in.','Join the gift exchange','gifts');
+      if h.status='yes' and n=1 then perform fam.sms(h.id,'eve:'||ev||':'||h.id,'Brow Family: '||fam.title(ev)||' is tomorrow'||coalesce(' at '||to_char((nullif(s->>'start',''))::time,'FMHH12:MI AM'),'')||coalesce(', '||nullif(s->>'address',''),'')||'. '||fam.link('day')); end if;
+      if ((ev='thanksgiving' and n=12) or (ev='christmas2026' and n=10)) and not coalesce((select t.v->ev ? 'gifts' from fam.settings t where t.k='tabs'),false) and not exists(select 1 from fam.gifts q where q.event=case ev when 'thanksgiving' then 'christmas' else ev end and (q.hh=h.id or q.gives_to is not null)) then
+        perform fam.mail(h.id,'hat:'||ev||':'||h.id,'Get your name in the hat',case ev when 'thanksgiving' then 'Names get drawn for the gift exchange at Thanksgiving.' else 'Names get drawn for the gift exchange soon.' end||' Add everyone in your house who wants in.','Join the gift exchange','gifts');
       end if;
     end loop;
   end loop;
@@ -324,8 +393,34 @@ begin
 end $function$
 ;
 
+CREATE OR REPLACE FUNCTION public.family_request_code(name text, email text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare addr text := coalesce(split_part(nullif(current_setting('request.headers',true),'')::jsonb->>'x-forwarded-for',',',1),'?'); h uuid; x uuid; em text := lower(trim(coalesce(family_request_code.email,''))); nm text := left(regexp_replace(trim(coalesce(family_request_code.name,'')),'[[:cntrl:]]|https?:|www\.|/','','gi'),60);
+begin
+  if em !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' or length(em)>120 or length(nm)<2 then return jsonb_build_object('error','Add your name and a working email.'); end if;
+  delete from fam.asks a where a.at < now()-interval '1 day';
+  if (select count(*) from fam.asks a where a.ip=addr) >= 4 or (select count(*) from fam.asks a where a.email=em) >= 2 or (select count(*) from fam.asks) >= 30 then return jsonb_build_object('error','You already asked today. The hosts have your note.'); end if;
+  insert into fam.asks(ip,email) values (addr,em);
+  select q.id into h from fam.households q where lower(q.email)=em limit 1;
+  if h is not null then
+    perform fam.mail(h,'code:'||h||':'||extract(epoch from clock_timestamp())::bigint,'Your family code','Your family code is '||(select s.v#>>'{}' from fam.settings s where s.k='family_code')||'. The button opens the site without typing it.','Open the family page','');
+  else
+    for x in select (jsonb_array_elements_text(s.v))::uuid from fam.settings s where s.k='host_hh' loop
+      perform fam.mail(x,'ask:'||md5(em)||':'||current_date||':'||x,nm||' is asking for the family code',nm||' ('||em||') wants in and is not on the list yet. If you know them, send them the code: '||(select s.v#>>'{}' from fam.settings s where s.k='family_code'),'Open the family page','');
+    end loop;
+  end if;
+  return '{"ok":true}';
+end $function$
+;
+
 -- only family_api is reachable from the site, the rest belongs to the server
 revoke all on all functions in schema fam from public;
 revoke all on function public.family_api(text,text,jsonb), public.family_reminders(), public.family_outbox_take(int), public.family_outbox_done(uuid,bool,text), public.family_pay_start(text,uuid,text,numeric), public.family_pay_done(text,uuid,text,numeric), public.family_pay_refund(text) from public, anon, authenticated;
 grant execute on function public.family_api(text,text,jsonb) to anon, authenticated;
 grant execute on function public.family_reminders(), public.family_outbox_take(int), public.family_outbox_done(uuid,bool,text), public.family_pay_start(text,uuid,text,numeric), public.family_pay_done(text,uuid,text,numeric), public.family_pay_refund(text) to service_role;
+revoke all on function public.family_request_code(text,text) from public;
+grant execute on function public.family_request_code(text,text) to anon, authenticated;

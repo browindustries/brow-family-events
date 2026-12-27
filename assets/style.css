@@ -199,11 +199,10 @@ body:not(.locked) .hero{height:calc(100svh - 66px)}
 .switch button{line-height:1.1}.switch small{display:block;font-size:.8rem;font-weight:600;opacity:.85}
 header .mark{display:flex;align-items:center;gap:9px}header .mark img{border-radius:9px}
 @media(max-width:620px){header .mark span{display:none}header{gap:8px;padding:8px 12px}.switch{flex:1}.switch button{flex:1;padding:4px 6px;font-size:.88rem;min-height:42px}.switch small{font-size:.8rem}}
-/* The page is a fixed shell with one scrolling pane, so the tab bar can never slide under a phone's toolbar */
-html,body{height:100%;overflow:hidden}
-body{height:100dvh;position:relative;transition:none}
+/* Plain page scrolling with two fixed bars. Nothing else is allowed to scroll, so the bars always sit at the screen edges */
+html{background:#bfe0ea}html:has(body[data-event=thanksgiving]){background:#f4b52e}html:has(dialog[open]){overflow:hidden}
 *{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-#app{height:100%;overflow:hidden auto;overscroll-behavior:contain;scroll-behavior:smooth;scroll-padding-top:60px;-webkit-overflow-scrolling:touch}
+header,#tabs{position:fixed}
 header{padding-top:calc(8px + env(safe-area-inset-top))}
 input,select,textarea,button{max-width:100%}input[type=date],input[type=time]{-webkit-appearance:none;appearance:none}
 button:active,.cta:active,#tabs a:active{transform:scale(.97);opacity:.8}
@@ -214,13 +213,13 @@ button:active,.cta:active,#tabs a:active{transform:scale(.97);opacity:.8}
 #toast{bottom:104px}
 @media(min-width:900px){#tabs{inset:auto auto 22px 50%}}
 #main{padding-bottom:0}body:not(.locked) footer{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
-.hero{height:100dvh}body:not(.locked) .hero{height:calc(100dvh - 40px)}
+.hero{height:100svh}body:not(.locked) .hero{height:calc(100svh - 40px)}
 body:not(.locked) .pitch h1{font-size:clamp(2.3rem,9.6vw,4.6rem)}
 .key{margin-top:12px;font-weight:650;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:1.05rem}
 .key b{flex-basis:100%;font-weight:750}.key span{display:flex;align-items:center;gap:7px}
 .key i{width:18px;height:18px;border-radius:5px;background:#c99455;border:2px solid var(--ink)}.key .yes{background:var(--hot)}.key .no{background:rgba(255,255,255,.5);border-style:dashed;opacity:.75}
 #heroGo{display:flex;gap:10px}#heroGo .plain{background:var(--ground)}
-@media(max-width:899px){body:not(.locked) #heroGo{top:calc(100dvh - 178px)}#heroGo .cta{padding:0 12px}}
+@media(max-width:899px){body:not(.locked) #heroGo{top:calc(100svh - 178px)}#heroGo .cta{padding:0 12px}}
 #gate .link{margin-top:6px}
 .erow{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 52px;gap:8px;margin-top:8px;align-items:center}
 .erow .x{width:52px;font-weight:700}.erow .x:not(:empty){font-size:1.05rem}
@@ -231,3 +230,9 @@ body:not(.locked) .pitch h1{font-size:clamp(2.3rem,9.6vw,4.6rem)}
 .key b{flex-basis:100%}@media(max-width:620px){.key{gap:4px 13px;font-size:.98rem;margin-top:8px}}
 .switch{background:var(--ground)}
 #noCode{background:var(--ground);padding:0 12px;margin-left:-12px;border-radius:10px}
+.panel{background:#fff;color:var(--ink);border-radius:14px;padding:20px;margin-top:16px}.panel p{margin:4px 0 14px}.panel .row{margin-top:14px}
+.picks.two{grid-template-columns:1fr 1fr}.hostpage>details{margin-top:14px;border-top:0;background:#fff;border-radius:14px;padding:6px 20px}
+.panel .chips button::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid currentColor;margin-right:8px}.panel .chips [aria-pressed=true]::before{background:#fff}
+.panel .chips [aria-pressed=false]{opacity:.7;border-style:dashed;text-decoration:line-through}.panel .chips [aria-pressed=true]{background:var(--ink);border-color:var(--ink)}
+.given{display:flex;justify-content:space-between;align-items:center;gap:16px;background:var(--ground);border-radius:12px;padding:10px 18px}.given strong{font:400 1.5rem/1.15 Caprasimo,Georgia,serif}
+@media(max-width:620px){body:not([data-tab=plan]) .band{padding-top:calc(88px + env(safe-area-inset-top))}.course{margin-top:22px}#tabs a{font-size:.8rem}}
