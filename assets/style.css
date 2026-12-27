@@ -243,3 +243,5 @@ a.cta.wide{justify-content:center;margin-top:0}
 .small-cta{min-height:44px;padding:0 16px;font-size:1rem;flex:none}.panel .items{margin-top:10px}.panel .items li{align-items:center}
 .key .maybe{background:#ffd21f}
 .key .no{background:#9aabad;border-style:solid;opacity:1;transform:rotate(-18deg)}
+#o5 .famnum{display:grid;grid-template-columns:84px 84px 1fr;gap:8px;flex-basis:100%;grid-column:1/-1}.famnum label{font-weight:650;font-size:.95rem;display:grid;gap:4px;min-width:0}.famnum input{min-height:46px!important;padding:8px 12px!important;width:100%;min-width:0}
+.kid .candy{margin:14px 0 10px;max-width:420px}
