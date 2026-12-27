@@ -183,7 +183,7 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
     setSeats(list) {
       close = list ? 1 : 0; offset(); setRows(list ? Math.max(4, Math.ceil(list.length / 2) + 1) : SEATS / 2);
       seats.forEach((s, i) => { const h = list ? list[i] : { id: 'x' + i * 7, state: 'yes' }, key = h ? h.id + h.name + h.state : ''; if (key === s.key) return; const same = h && s.info?.id === h.id; s.key = key; s.info = h || null; s.on = h ? 1 : 0; s.goal = h?.state === 'yes' ? 1 : 0;
-        if (h) { let n = 0; for (const c of h.id) n = (n * 31 + c.charCodeAt(0)) >>> 0; const color = PAINT[list ? n % PAINT.length : i * 5 % PAINT.length]; s.col.set(color); if (!same) { s.a = 0; s.t = 0; } if (h.name) { s.card.material.map?.dispose(); s.card.material.map = nameCard(h.name, h.state === 'yes' ? color : '#b9a08a'); s.card.material.needsUpdate = true; } s.delay = Math.min(i, 8) * .06; } }); settle = 6; kick();
+        if (h) { const color = PAINT[(list ? h.n ?? i : i * 5) % PAINT.length]; s.col.set(color); if (!same) { s.a = 0; s.t = 0; } if (h.name) { s.card.material.map?.dispose(); s.card.material.map = nameCard(h.name, h.state === 'yes' ? color : '#b9a08a'); s.card.material.needsUpdate = true; } s.delay = Math.min(i, 8) * .06; } }); settle = 6; kick();
     },
     render(dt = .016) { pose(dt); renderer.render(scene, cam); },
     pause() { visible = false; }, resume() { visible = true; kick(); },

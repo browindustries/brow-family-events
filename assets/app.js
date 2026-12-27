@@ -1,5 +1,5 @@
-import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261226222604';
-import qrcode from './qrcode.min.js?v=20261226222604';
+import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261226222642';
+import qrcode from './qrcode.min.js?v=20261226222642';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -229,7 +229,7 @@ const todo = () => { const r = mine(S.rsvps)[0], away = r?.status === 'no', hide
 
 /* ---------- render ---------- */
 // every family gets a chair, the viewer's own first, then who is coming, who has not said, and who can't
-const families = () => S.households.map(h => { const r = S.rsvps.find(x => x.hh === h.id && x.event === ev); return { id: h.id, name: h.name, r, state: r?.status === 'yes' ? 'yes' : r?.status === 'no' ? 'no' : 'wait' }; }).sort((a, b) => (b.id === me) - (a.id === me) || 'yes wait no'.indexOf(a.state) - 'yes wait no'.indexOf(b.state));
+const families = () => S.households.map((h, n) => { const r = S.rsvps.find(x => x.hh === h.id && x.event === ev); return { n, id: h.id, name: h.name, r, state: r?.status === 'yes' ? 'yes' : r?.status === 'no' ? 'no' : 'wait' }; }).sort((a, b) => (b.id === me) - (a.id === me) || 'yes wait no'.indexOf(a.state) - 'yes wait no'.indexOf(b.state));
 function hero() {
   const i = info(), n = daysTo(day(i.date));
   const when = n > 1 ? `${n} days to go` : n === 1 ? 'Tomorrow!' : n === 0 ? 'Today!' : '';
@@ -385,7 +385,7 @@ hero(); if (saved) { $('#gate').hidden = true; unlock(saved, !inHash).then(async
 }); }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226222604')).then(m => {
+document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226222642')).then(m => {
   scene = m.createTable($('#table'), { still, onSeat: f => { if (!S) return $('#code').focus(); if (f.id === me) return go('rsvp'); toast(f.state === 'yes' ? `${f.name}: ${plural(f.r.adults + f.r.kids, 'person', 'people')} coming` : f.state === 'no' ? `${f.name} can't make it` : `${f.name} hasn't answered yet`); } });
   scene.setTheme(theme(ev)); if (S) render(); else scene.setSeats(null); scene.setSheet($('#flow').open); window.__scene = scene;
 }).catch(e => { console.error('3D table unavailable', e); });
