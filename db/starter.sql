@@ -1,7 +1,7 @@
 -- Starter content. Everything here can be changed from the organizer panel on the site.
 insert into fam.settings values
 ('thanksgiving','{"date":"2027-11-20","start":"12:00","plan":"12:00 Doors open, coats off, coffee on\n2:00 Dinner\n4:00 Names get drawn for the gift exchange\n4:30 Pie and football"}'),
-('christmas','{"date":"2028-01-01","start":"11:00","plan":"11:00 Doors open, cocoa on\n1:00 Dinner\n3:00 Kids open gifts\n3:30 Gift exchange\n5:00 Cookies, cards and leftovers"}')
+('christmas','{"date":"2027-12-18","start":"11:00","plan":"11:00 Doors open, cocoa on\n1:00 Dinner\n3:00 Kids open gifts\n3:30 Gift exchange\n5:00 Cookies, cards and leftovers"}')
 on conflict do nothing;
 insert into fam.dishes(event,course,name) values
 ('thanksgiving','Mains','Turkey'),('thanksgiving','Mains','Second turkey'),('thanksgiving','Mains','Ham'),

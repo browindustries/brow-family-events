@@ -1,6 +1,6 @@
 {
   "name": "brow-family-events",
   "private": true,
-  "scripts": { "three": "esbuild src/three-entry.js --bundle --minify --format=esm --outfile=assets/three/three.min.js" },
-  "devDependencies": { "esbuild": "*", "three": "0.188.0" }
+  "scripts": { "three": "esbuild src/three-entry.js --bundle --minify --format=esm --outfile=assets/three/three.min.js", "qrcode": "esbuild src/qrcode-entry.js --bundle --minify --format=esm --outfile=assets/qrcode.min.js" },
+  "devDependencies": { "esbuild": "*", "qrcode-generator": "1.4.4", "three": "0.188.0" }
 }

@@ -1,4 +1,5 @@
 import { call, PREVIEW } from './store.js';
+import qrcode from './qrcode.min.js';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -6,7 +7,7 @@ const mem = { get(k) { try { return localStorage.getItem('brow.' + k); } catch {
 const NAMES = { thanksgiving: 'Thanksgiving', christmas: 'Christmas' };
 const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const TICK = '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M2 7.5 5.5 11 12 3.5"/></svg>';
-const DATES = { thanksgiving: { date: '2027-11-20', start: '12:00' }, christmas: { date: '2028-01-01', start: '11:00' } };
+const DATES = { thanksgiving: { date: '2027-11-20', start: '12:00' }, christmas: { date: '2027-12-18', start: '11:00' } };
 
 let S = null, code = null, me = mem.get('hh'), ev = 'thanksgiving', scene = null, match = null, amount = 20, editing = false, armed = null;
 const drafts = new Map();
@@ -37,20 +38,32 @@ async function act(action, p = {}, done, form) {
 }
 
 /* ---------- household picker ---------- */
+const contactFields = c => `<div class="field"><label for="hEmail">Email</label><input id="hEmail" type="email" autocomplete="email" maxlength="120" required value="${esc(c?.email)}"></div><div class="field"><label for="hPhone">Cell number <span class="opt">(optional)</span></label><input id="hPhone" type="tel" autocomplete="tel" maxlength="30" value="${esc(c?.phone)}"></div>`;
+const contactValues = () => ({ email: $('#hEmail').value.trim(), phone: $('#hPhone').value.trim() });
+function openBox(html, res) {
+  const box = $('#whoBox'); box.innerHTML = html; box.setAttribute('aria-labelledby', 'whoT');
+  const finish = v => { box.onclose = null; if (box.open) box.close(); res(v); };
+  box.onclose = () => finish(false); box.onclick = e => { if (e.target === box) finish(false); };
+  if (!box.open) box.showModal(); return { box, finish };
+}
+const use = id => { me = id; mem.set('hh', id); };
 function pickHousehold() {
   return new Promise(res => {
-    const box = $('#whoBox'), list = S.households;
-    box.innerHTML = `<h3 id="whoT">Which household are you?</h3>${list.length ? `<div class="names">${list.map(h => `<button data-id="${esc(h.id)}">${esc(h.name)}</button>`).join('')}</div>` : ''}
-      <form class="stack" style="margin-top:18px"><div class="field"><label for="newHH">${list.length ? 'Not on the list?' : 'What should your place card say?'}</label><input id="newHH" maxlength="60" minlength="2" placeholder="The Smith family" required></div><button class="cta">Make our place card</button></form>`;
-    box.setAttribute('aria-labelledby', 'whoT');
-    const finish = id => { if (id) { me = id; mem.set('hh', id); render(); } box.onclose = null; if (box.open) box.close(); res(!!id); };
-    box.onclick = e => { const b = e.target.closest('[data-id]'); if (b) finish(b.dataset.id); else if (e.target === box) finish(null); };
-    box.onclose = () => finish(null);
-    $('form', box).onsubmit = async e => { e.preventDefault(); const r = await act('household', { hh: null, name: $('#newHH').value.trim() }, null, e.target); if (r) finish(r.hh); };
-    box.showModal();
+    const list = S.households;
+    const { box, finish } = openBox(`<h3 id="whoT">${list.length ? 'Which household are you?' : 'Pull up a chair'}</h3>${list.length ? `<div class="names">${list.map(h => `<button data-id="${esc(h.id)}">${esc(h.name)}</button>`).join('')}</div>` : ''}
+      <form class="stack" style="margin-top:18px"><div class="field"><label for="newHH">${list.length ? 'Not on the list? Name for your place card' : 'Name for your place card'}</label><input id="newHH" maxlength="60" minlength="2" placeholder="The Smith family" required></div>${contactFields()}<button class="cta">Make our place card</button></form>`, res);
+    box.onclick = async e => { const b = e.target.closest('[data-id]'); if (e.target === box) return finish(false); if (!b) return; use(b.dataset.id); if (hh(me).reachable) { await act('state'); finish(true); } else { box.onclose = null; res(await details()); } };
+    $('form', box).onsubmit = async e => { e.preventDefault(); const r = await act('household', { hh: null, name: $('#newHH').value.trim(), ...contactValues() }, null, e.target); if (r) { use(r.hh); render(); finish(true); } };
   });
 }
-const ensure = async () => !!(me && hh(me)) || pickHousehold();
+function details() {
+  return new Promise(res => {
+    const h = hh(me), { box, finish } = openBox(`<h3 id="whoT">How do we reach you?</h3><form class="stack" style="margin-top:18px"><div class="field"><label for="hName">Place card name</label><input id="hName" maxlength="60" minlength="2" required value="${esc(h.name)}"></div>${contactFields(S.contacts[me])}<button class="cta">Save our details</button><button type="button" class="link" id="swap">We're a different household</button></form>`, res);
+    $('#swap').onclick = async () => { box.onclose = null; res(await pickHousehold()); };
+    $('form', box).onsubmit = async e => { e.preventDefault(); if (await act('household', { name: $('#hName').value.trim(), ...contactValues() }, 'Details saved', e.target)) finish(true); };
+  });
+}
+const ensure = async () => me && hh(me) ? hh(me).reachable || details() : pickHousehold();
 
 /* ---------- sections ---------- */
 const V = {
@@ -59,10 +72,10 @@ const V = {
   },
   rsvp() {
     const all = S.rsvps.filter(r => r.event === ev), yes = all.filter(r => r.status === 'yes'), r = mine(all)[0], prev = r || mine(S.rsvps, other(ev))[0] || { adults: 2, kids: 0 };
-    const heads = yes.reduce((n, x) => n + x.adults + x.kids, 0), beds = yes.reduce((n, x) => n + x.beds, 0), need = yes.filter(x => x.need_bed);
+    const heads = yes.reduce((n, x) => n + x.adults + x.kids, 0);
     const left = `<div><h2>${NAMES[ev]} seats</h2>${heads ? `<span class="tally">${heads}</span><p>${heads === 1 ? 'person' : 'people'} coming so far, ${plural(yes.reduce((n, x) => n + x.kids, 0), 'kid')} included</p>
       <ul class="guests">${yes.map(x => `<li><span>${nm(x.hh)}${x.note ? `<small>${esc(x.note)}</small>` : ''}</span><b>${x.adults + x.kids}</b></li>`).join('')}${all.filter(x => x.status === 'maybe').map(x => `<li><span>${nm(x.hh)}</span><span>Maybe</span></li>`).join('')}</ul>
-      ${need.length || beds ? `<p style="margin-top:16px">${beds ? `${plural(beds, 'spare bed')} offered by ${yes.filter(x => x.beds).map(x => nm(x.hh)).join(', ')}. ` : ''}${need.length ? `${need.map(x => nm(x.hh)).join(', ')} could use a place to stay.` : ''}</p>` : ''}` : '<p class="lede">The table is wide open. Be the first household to pull up a chair.</p>'}</div>`;
+` : '<p class="lede">The table is wide open. Be the first household to pull up a chair.</p>'}</div>`;
     if (r && !editing) {
       const o = other(ev), od = mine(S.rsvps, o)[0];
       return `<div class="split">${left}<div class="saved"><strong>${r.status === 'yes' ? `You're in. ${plural(r.adults + r.kids, 'seat')} saved.` : r.status === 'maybe' ? 'You are down as a maybe.' : `We'll miss you at ${NAMES[ev]}.`}</strong>
@@ -73,7 +86,7 @@ const V = {
       <fieldset><legend>Coming on ${short(info().date)}?</legend><div class="picks">${[['yes', "We're coming"], ['maybe', 'Maybe'], ['no', "Can't make it"]].map(([v, l]) => `<label><input type="radio" name="status" id="st-${v}" value="${v}" ${st === v ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
       <div class="pair">${cnt('adults', 'Adults', prev.adults)}${cnt('kids', 'Kids', prev.kids)}</div>
       <div class="field"><label for="diet">Allergies or food notes</label><input id="diet" maxlength="200" value="${esc(prev.diet)}"></div>
-      <div class="pair" style="align-items:end"><label class="check"><input type="checkbox" id="need_bed" ${prev.need_bed ? 'checked' : ''}>We need a place to stay</label>${cnt('beds', 'Beds we can offer', prev.beds || 0)}</div>
+      <label class="check"><input type="checkbox" id="need_bed" ${prev.need_bed ? 'checked' : ''}>We need a place to stay</label>
       <div class="field"><label for="note">Anything else?</label><input id="note" maxlength="300" placeholder="Running late, bringing the dog" value="${esc(r?.note)}"></div>
       <button class="cta">Save our seats</button></form></div>`;
   },
@@ -85,6 +98,14 @@ const V = {
       <div><h3>${i.host ? `At ${esc(i.host)}` : i.address ? 'The house' : 'The house is still up for grabs'}</h3>${i.address ? `<address class="pre">${esc(i.address)}</address>${i.notes ? `<p class="pre" style="margin-top:10px">${esc(i.notes)}</p>` : ''}<div class="row"><a class="cta" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${q}">Directions in Google Maps</a><a class="cta plain" target="_blank" rel="noopener" href="https://maps.apple.com/?daddr=${q}">Apple Maps</a></div>`
         : `<p style="margin-top:8px">${offers.length ? `${offers.map(v => nm(v.hh)).join(', ')} offered to host.` : 'Got room for everyone? Raise your hand.'} Directions show up here once a house is picked.</p><div class="row"><button class="cta ${off ? 'plain' : ''}" data-do="host">${off ? 'Take back our offer' : 'We can host'}</button></div>`}</div>
       ${plan ? `<div><h3>How the day goes</h3><ul class="plan">${plan}</ul></div>` : ''}</div></div>`;
+  },
+  rooms() {
+    const all = S.rooms.filter(r => r.event === ev), open = all.filter(r => !r.guest), beds = open.reduce((n, r) => n + r.sleeps, 0), took = new Set(all.map(r => r.guest)), need = S.rsvps.filter(r => r.event === ev && r.need_bed && r.status !== 'no' && !took.has(r.hh));
+    const reach = id => { const c = S.contacts[id]; if (!c) return ''; const t = (c.phone || '').replace(/[^\d+]/g, ''); return `<p class="reach">${c.phone ? `<a href="tel:${esc(t)}">${esc(c.phone)}</a>` : ''}${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : ''}</p>`; };
+    return `<div class="split"><div><h2>Rooms for the night</h2><p class="lede">${open.length ? `${plural(open.length, 'room')} open, sleeping ${beds}. Skip the hotel and stay with family.` : 'Live close by? Post a guest room, a pullout or a stretch of basement floor.'}</p>${need.length ? `<p class="lede"><b>Still looking:</b> ${need.map(r => nm(r.hh)).join(', ')}</p>` : ''}</div><div class="hat">
+      ${all.length ? `<ul class="keys">${all.map(r => { const host = r.hh === me, guest = r.guest === me; return `<li class="${r.guest ? 'taken' : ''}"><div class="fob"><b>${r.sleeps}</b>sleeps</div><div><h3>${nm(r.hh)}</h3><p>${esc(r.area)}${r.nights ? `. ${esc(r.nights)}` : ''}</p>${r.note ? `<p>${esc(r.note)}</p>` : ''}${host && r.guest ? `<p><b>${nm(r.guest)} ${'is staying here'}</b></p>${reach(r.guest)}` : guest ? `<p><b>This one's yours</b></p>${reach(r.hh)}` : ''}
+        ${host ? `<div class="row">${r.guest ? `<button class="link" data-room="${esc(r.id)}" data-how="free">Open it back up</button>` : ''}<button class="link" data-room="${esc(r.id)}" data-how="drop">Take it down</button></div>` : guest ? `<button class="link" data-room="${esc(r.id)}" data-how="free">We don't need it anymore</button>` : r.guest ? `<p>Taken by ${nm(r.guest)}</p>` : `<button class="cta" data-room="${esc(r.id)}" data-how="take">Stay here</button>`}</div></li>`; }).join('')}</ul>` : ''}
+      <form class="stack" data-form="room"><h3>Post a room</h3><div class="pair"><div class="field"><label for="rArea">Part of town</label><input id="rArea" maxlength="80" minlength="2" placeholder="Southwest Fort Wayne" required></div><div class="field"><label for="rSleeps">Sleeps</label><input id="rSleeps" type="number" inputmode="numeric" min="1" max="20" value="2" required></div></div><div class="field"><label for="rNights">Which nights</label><input id="rNights" maxlength="60" value="${esc(nights())}"></div><div class="field"><label for="rNote">Good to know</label><input id="rNote" maxlength="200" placeholder="Queen bed, crib, two dogs"></div><button class="cta">Post this room</button></form></div></div>`;
   },
   menu() {
     const all = S.dishes.filter(d => d.event === ev), courses = [...new Set(all.map(d => d.course))], open = all.filter(d => !d.hh), diet = S.rsvps.filter(r => r.event === ev && r.status !== 'no' && r.diet);
@@ -121,7 +142,8 @@ const V = {
   },
   share() {
     const missing = S.households.filter(h => !S.rsvps.some(r => r.hh === h.id && r.event === ev));
-    return `<div class="split"><div><h2>Who are we missing?</h2></div><div class="saved"><p class="big">${missing.length ? `Still waiting on ${missing.map(h => esc(h.name)).join(', ')} for ${NAMES[ev]}.` : 'Know someone who has not answered? Send them the link. It opens straight to the table, no code to type.'}</p><div class="row"><button class="cta" data-do="share">Text the invite</button><button class="cta plain" data-do="copy">Copy invite link</button></div></div></div>`;
+    return `<div class="split"><div><h2>Who are we missing?</h2></div><div class="saved"><p class="big">${missing.length ? `Still waiting on ${missing.map(h => esc(h.name)).join(', ')} for ${NAMES[ev]}.` : 'Know someone who has not answered? Send them the link. It opens straight to the table, no code to type.'}</p><div class="row"><button class="cta" data-do="share">Text the invite</button><button class="cta plain" data-do="copy">Copy invite link</button></div>
+      <div class="ticket"><img src="${qr(invite())}" width="150" height="150" alt="QR code that opens the invite"><div><p>Family code</p><strong>${esc(S.settings.family_code)}</strong><p>Scan it, or type the code at ${esc(HOME.replace(/^https:\/\/|\/$/g, '')).replace('/', '/<wbr>')}</p></div></div></div></div>`;
   },
   organizer() {
     const i = info(), v = k => esc(i[k] || ''), pay = S.settings.pay || {}, g = S.settings.gift || {}, rm = (what, id, l = 'Remove') => `<button class="link" data-rm="${what}" data-id="${esc(id)}">${armed === id ? 'Tap again to remove' : l}</button>`;
@@ -132,13 +154,14 @@ const V = {
         <form class="inline" style="margin:0" data-form="pay"><div class="field"><label for="pLabel">Payment app</label><input id="pLabel" placeholder="Venmo" value="${esc(pay.label)}"></div><div class="field"><label for="pUrl">Payment link</label><input id="pUrl" type="url" placeholder="https://" pattern="https://.*" value="${esc(pay.url)}"></div><button class="cta">Save link</button></form></div></details>
       <details id="o3"><summary>${NAMES[ev]} menu</summary><div class="hat"><ul class="items">${S.dishes.filter(x => x.event === ev).map(x => `<li><span>${esc(x.name)}${x.hh ? `, ${nm(x.hh)}` : ''}</span>${rm('dishes', x.id)}</li>`).join('')}</ul><form class="inline" style="margin:0" data-form="menuitem"><div class="field"><label for="mName">Dish we need</label><input id="mName" minlength="2" required></div><div class="field"><label for="mCourse">Course</label><select id="mCourse">${['Mains', 'Sides', 'Desserts', 'Drinks and extras'].map(c => `<option>${c}</option>`).join('')}</select></div><button class="cta">Add to menu</button></form></div></details>
       <details id="o4"><summary>Gift exchange draw</summary><div class="hat"><form class="inline" style="margin:0;grid-template-columns:1fr auto;align-items:end" data-form="budget"><div class="field"><label for="gBudget">Spending target in dollars</label><input id="gBudget" type="number" min="1" value="${esc(g.budget)}"></div><button class="cta">Save</button></form><ul class="items">${S.gifts.map(x => `<li><span>${esc(x.name)}, ${nm(x.hh)}</span>${x.locked ? `<button class="link" data-unlock="${esc(x.id)}">Unlock PIN</button>` : ''}${S.drawn ? '' : rm('gifts', x.id)}</li>`).join('')}</ul><div>${S.drawn ? `<button class="cta plain" data-do="undraw">${armed === 'undraw' ? 'Tap again to undo the draw' : 'Undo the draw'}</button>` : `<button class="cta" data-do="draw" ${S.gifts.length < 3 ? 'disabled' : ''}>Draw names now</button>`}</div></div></details>
-      <details id="o5"><summary>Households and birthdays</summary><div><ul class="items">${S.households.map(x => `<li><span>${esc(x.name)}</span>${rm('households', x.id)}</li>`).join('')}${S.kids.map(x => `<li><span>${esc(x.name)}, ${MONTHS[x.month - 1]} ${x.day}</span>${rm('kids', x.id)}</li>`).join('')}</ul></div></details></div>`;
+      <details id="o5"><summary>Contacts and birthdays</summary><div><div class="row" style="margin:0 0 14px"><button class="cta" data-do="emails">Copy all emails</button></div><ul class="items">${S.households.map(x => { const c = S.contacts[x.id] || {}; return `<li><span>${esc(x.name)}<small>${c.email ? esc(c.email) : 'No email yet'}${c.phone ? `, ${esc(c.phone)}` : ''}</small></span>${rm('households', x.id)}</li>`; }).join('')}${S.kids.map(x => `<li><span>${esc(x.name)}, ${MONTHS[x.month - 1]} ${x.day}</span>${rm('kids', x.id)}</li>`).join('')}</ul></div></details></div>`;
   },
 };
 const todo = () => { const r = mine(S.rsvps)[0], away = r?.status === 'no'; return [
   { to: 'rsvp', label: 'Save seats', cta: 'Save our seats', nudge: `${NAMES[ev]} is ${short(info().date)}`, done: !!r },
   ...(away ? [] : [{ to: 'menu', label: 'Pick a dish', cta: 'Pick a dish', nudge: `${plural(S.dishes.filter(d => d.event === ev && !d.hh).length, 'dish', 'dishes')} still open`, done: mine(S.dishes).length > 0 }]),
   ...(S.drawn && !S.gifts.some(g => g.hh === me) ? [] : [{ to: 'gifts', label: 'Join the gift exchange', cta: 'Get in the hat', nudge: `${plural(S.gifts.length, 'name')} in the hat`, done: S.gifts.some(g => g.hh === me) }]),
+  ...(r?.need_bed && !away ? [{ to: 'rooms', label: 'Find a room', cta: 'Find a room', nudge: `${plural(S.rooms.filter(x => x.event === ev && !x.guest).length, 'room')} open`, done: S.rooms.some(x => x.event === ev && x.guest === me) }] : []),
   { to: 'fund', label: 'Chip in', cta: 'Chip in', nudge: 'Help fill the pie', done: mine(S.pledges).length > 0 },
   { to: 'cards', label: 'Birthday cards', cta: 'Join the chain', nudge: 'Birthday card chain', done: S.kids.some(k => k.hh === me) || S.cards.some(c => c.hh === me) }]; };
 
@@ -153,7 +176,7 @@ function render() {
   hero(); if (!S) return;
   if (me && !hh(me)) { me = null; mem.set('hh', null); }
   const open = $$('details[open]').map(d => d.id), foc = document.activeElement?.id;
-  document.body.classList.remove('locked'); $('#gate').hidden = true; $('#main').hidden = false; $('#signout').hidden = false;
+  document.body.classList.remove('locked'); $('#gate').hidden = true; $('#main').hidden = false; $('#signout').hidden = false; $('#ourDetails').hidden = !me;
   const w = $('#who'); w.hidden = false; w.textContent = me ? hh(me).name : 'Who are you?';
   const r = mine(S.rsvps)[0]; $('#heroGo').innerHTML = `<button class="cta" data-go="rsvp">${r ? r.status === 'yes' ? `${plural(r.adults + r.kids, 'seat')} saved. See the plan` : 'See the plan' : 'Save our seats'}</button>`;
   for (const k in V) { const el = $('#' + k); if (k === 'organizer') { el.hidden = !S.organizer; if (!S.organizer) { el.innerHTML = ''; continue; } } el.innerHTML = V[k](); }
@@ -164,15 +187,21 @@ function render() {
   const yes = S.rsvps.filter(x => x.event === ev && x.status === 'yes').map(x => ({ id: x.hh, name: hh(x.hh)?.name || '' })).sort((a, b) => (b.id === me) - (a.id === me));
   scene?.setTheme(ev); scene?.setSeats(yes);
 }
-function setEvent(e) { if (e === ev) return; ev = e; editing = false; ['st-yes', 'st-maybe', 'st-no', 'adults', 'kids', 'diet', 'need_bed', 'beds', 'note', 'oDate', 'oStart', 'oHost', 'oAddr', 'oNotes', 'oPlan'].forEach(i => drafts.delete(i)); mem.set('ev', e); S ? render() : hero(); scene?.setTheme(e); }
+function setEvent(e) { if (e === ev) return; ev = e; editing = false; ['st-yes', 'st-maybe', 'st-no', 'adults', 'kids', 'diet', 'need_bed', 'note', 'oDate', 'oStart', 'oHost', 'oAddr', 'oNotes', 'oPlan'].forEach(i => drafts.delete(i)); mem.set('ev', e); S ? render() : hero(); scene?.setTheme(e); }
 const go = id => document.getElementById(id)?.scrollIntoView();
 
 // the bar steps aside while its own section, or the hero button, is on screen
 function watchNext() { const bar = $('#next'), a = $('[data-next]', bar); if (!a) return; const t = document.getElementById(a.hash.slice(1)).getBoundingClientRect(); bar.classList.toggle('away', scrollY < innerHeight * .6 || (t.top < innerHeight * .7 && t.bottom > innerHeight * .3)); }
 
 /* ---------- actions ---------- */
-function invite() { const k = S.settings.family_code; return location.origin + location.pathname + (k ? '#k=' + encodeURIComponent(k) : ''); }
-async function copy(t) { try { await navigator.clipboard.writeText(t); toast('Invite link copied'); } catch { toast('Copying is blocked here. Copy the address bar instead.'); } }
+const HOME = 'https://browindustries.github.io/brow-family-events/';
+function invite() { return (PREVIEW ? HOME : location.origin + location.pathname) + '#k=' + encodeURIComponent(S.settings.family_code || ''); }
+function qr(text) {
+  const q = qrcode(0, 'M'); q.addData(text); q.make(); const n = q.getModuleCount(), k = 10, c = document.createElement('canvas'); c.width = c.height = (n + 6) * k; const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#2b0a16'; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) g.fillRect((x + 3) * k, (y + 3) * k, k, k); return c.toDataURL();
+}
+const nights = () => { const d = day(info().date), p = new Date(d); p.setDate(d.getDate() - 1); const f = x => x.toLocaleDateString('en-US', { weekday: 'long' }); return `${f(p)} and ${f(d)} night`; };
+async function copy(t, done = 'Invite link copied') { try { await navigator.clipboard.writeText(t); toast(done); } catch { toast('Copying is blocked here. Copy the address bar instead.'); } }
 function ics() {
   const i = info(), d = i.date.replaceAll('-', ''), [h, m] = (i.start || '12:00').split(':').map(Number), p = n => String(n).padStart(2, '0'), x = s => String(s || '').replace(/[\\;,]/g, '\\$&').replace(/\n/g, '\\n');
   const t = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Brow Family Events//EN', 'BEGIN:VEVENT', `UID:brow-${ev}-${d}@browfamily`, `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`, `DTSTART:${d}T${p(h)}${p(m)}00`, `DTEND:${d}T${p(Math.min(23, h + 6))}${p(m)}00`, `SUMMARY:Brow family ${NAMES[ev]}`, `LOCATION:${x(i.address)}`, `DESCRIPTION:${x(i.plan)}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
@@ -185,12 +214,13 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('button, a[data-next]'); if (!b || b.closest('#whoBox')) return; const d = b.dataset;
   if (d.ev) { setEvent(d.ev); if (d.go) go(d.go); return; }
   if (d.go) { if (await ensure()) go(d.go); return; }
-  if (b.id === 'who') return void pickHousehold();
+  if (b.id === 'who') return void (me ? details() : pickHousehold());
   if (b.id === 'signout') { ['code', 'hh'].forEach(k => mem.set(k, null)); location.hash = ''; return location.reload(); }
   if (d.step) { const i = $('input', b.parentElement); i.value = Math.max(0, Math.min(40, Number(i.value || 0) + +d.step)); drafts.set(i.id, i.value); return; }
   if (d.amt) { amount = +d.amt; $('#amt').value = ''; drafts.delete('amt'); $$('[data-amt]').forEach(x => x.setAttribute('aria-pressed', x === b)); return; }
   if (d.dish) { if (await ensure()) act('claim', { id: d.dish, on: !!d.on }, d.on ? "It's yours. Thank you!" : 'Back on the open list'); return; }
   if (d.card) { if (await ensure()) act('card', { id: d.card, year: +d.year, on: !!d.on }, d.on ? 'Link added to the chain' : 'Link removed'); return; }
+  if (d.room) { if (await ensure()) act('room', { id: d.room, do: d.how }, { take: 'Room is yours. Give them a call', free: 'Room is open again', drop: 'Room taken down' }[d.how]); return; }
   if (d.unpledge) return void act('unpledge', { id: d.unpledge }, 'Pledge removed');
   if (d.unlock) return void act('unlock_gift', { id: d.unlock }, 'PIN unlocked');
   if (d.rm) { if (arm(d.id)) act('remove', { what: d.rm, id: d.id }, 'Removed'); return; }
@@ -200,7 +230,9 @@ document.addEventListener('click', async e => {
     case 'ics': return ics();
     case 'hide': match = null; return render();
     case 'copy': return copy(invite());
-    case 'share': { const text = `Brow family Thanksgiving is ${short(info('thanksgiving').date)} and Christmas is ${short(info('christmas').date)}. Save your seats and pick a dish:`; if (navigator.share) { try { await navigator.share({ text, url: invite() }); } catch (x) { if (x.name !== 'AbortError') copy(invite()); } } else copy(`${text} ${invite()}`); return; }
+    case 'details': return void details();
+    case 'emails': return copy(Object.values(S.contacts).map(c => c.email).filter(Boolean).join(', '), 'Emails copied');
+    case 'share': { const text = `Brow family Thanksgiving is ${short(info('thanksgiving').date)} and Christmas is ${short(info('christmas').date)}. Save your seats and pick a dish. Family code: ${S.settings.family_code}`; if (navigator.share) { try { await navigator.share({ text, url: invite() }); } catch (x) { if (x.name !== 'AbortError') copy(invite()); } } else copy(`${text} ${invite()}`); return; }
     case 'host': if (await ensure()) { const on = S.votes.some(v => v.event === ev && v.hh === me); act('vote', { event: ev, options: on ? [] : ['host'] }, on ? 'Offer taken back' : 'Thank you! Your house is in the running'); } return;
     case 'draw': return void act('draw', {}, 'Names are drawn');
     case 'undraw': if (arm('undraw')) { match = null; act('undraw', {}, 'Draw undone'); } return;
@@ -214,8 +246,9 @@ function pinBox(id, name) {
 document.addEventListener('submit', async e => {
   const f = e.target, k = f.dataset.form; if (!k) return; e.preventDefault(); if (!await ensure()) return;
   const live = document.contains(f) ? f : $(`[data-form="${k}"]`), g = {
-    rsvp: async () => { const status = $('input[name=status]:checked').value, a = num('adults'), c = num('kids'); if (status !== 'no' && a + c < 1) return toast('Add at least one person.'); const r = await act('rsvp', { event: ev, status, adults: a, kids: c, beds: num('beds'), need_bed: $('#need_bed').checked, diet: val('diet'), note: val('note') }, null, live); if (r) { editing = false; render(); if (status === 'yes') { $('#top').scrollIntoView(); toast('Your chair is at the table'); } else { go('rsvp'); toast('Answer saved'); } } },
+    rsvp: async () => { const status = $('input[name=status]:checked').value, a = num('adults'), c = num('kids'); if (status !== 'no' && a + c < 1) return toast('Add at least one person.'); const r = await act('rsvp', { event: ev, status, adults: a, kids: c, need_bed: $('#need_bed').checked, diet: val('diet'), note: val('note') }, null, live); if (r) { editing = false; render(); if (status === 'yes') { $('#top').scrollIntoView(); toast('Your chair is at the table'); } else { go('rsvp'); toast('Answer saved'); } } },
     dish: () => act('add_dish', { event: ev, name: val('dishName'), course: val('dishCourse') }, 'Dish added', live),
+    room: () => act('add_room', { event: ev, sleeps: num('rSleeps'), area: val('rArea'), nights: val('rNights'), note: val('rNote') }, 'Room posted', live),
     gift: () => act('join_gift', { name: val('gName'), pin: val('gPin'), wish: val('gWish') }, "You're in the hat. Remember that PIN", live),
     pledge: () => act('pledge', { event: ev, amount: num('amt') || amount }, 'Pledged. Thank you!', live),
     kid: () => act('add_kid', { name: val('kName'), month: num('kMonth'), day: num('kDay') }, 'Birthday added', live),
@@ -232,7 +265,7 @@ document.addEventListener('input', e => { const i = e.target; if (!i.id || !i.cl
 
 /* ---------- start ---------- */
 async function unlock(c, quiet) {
-  try { S = await call(c, 'state', {}); code = c; mem.set('code', c); render(); return true; }
+  try { S = await call(c, 'state', { hh: me }); code = c; mem.set('code', c); render(); return true; }
   catch (e) { if (/code is not right/.test(e.message)) mem.set('code', null); if (!quiet || !/code is not right/.test(e.message)) $('#gate .err').textContent = e.message; return false; }
 }
 $('#gate').onsubmit = async e => { e.preventDefault(); const b = $('button', e.target); $('#gate .err').textContent = ''; b.disabled = true; const ok = await unlock($('#code').value.trim()); b.disabled = false; if (ok && !me) pickHousehold(); };
@@ -248,4 +281,4 @@ document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene
 }).catch(e => { console.error('3D table unavailable', e); });
 addEventListener('scroll', () => { scene?.setScroll(Math.min(1, scrollY / innerHeight)); $('header').classList.toggle('solid', scrollY > 40); watchNext(); }, { passive: true });
 // pick up what the rest of the family did, unless someone is mid-form
-document.addEventListener('visibilitychange', async () => { if (document.hidden || !code || drafts.size || $('#whoBox').open) return; try { const s = await call(code, 'state', {}); if (!drafts.size) { S = s; render(); } } catch { /* offline, keep what we have */ } });
+document.addEventListener('visibilitychange', async () => { if (document.hidden || !code || drafts.size || $('#whoBox').open) return; try { const s = await call(code, 'state', { hh: me }); if (!drafts.size) { S = s; render(); } } catch { /* offline, keep what we have */ } });

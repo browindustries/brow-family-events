@@ -1,6 +1,6 @@
 # Brow Family Events
 
-Thanksgiving and Christmas 2027 for the Brow family: seats, menu, gift exchange, shared costs, directions and a birthday card chain.
+Thanksgiving and Christmas 2027 for the Brow family: seats, menu, rooms, gift exchange, shared costs, directions and a birthday card chain.
 
 Live at https://browindustries.github.io/brow-family-events/
 

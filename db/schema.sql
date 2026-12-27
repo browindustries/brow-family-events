@@ -6,9 +6,12 @@ revoke all on schema fam from public, anon, authenticated;
 
 create table if not exists fam.codes(role text primary key check (role in ('family','organizer')), hash text not null);
 create table if not exists fam.settings(k text primary key, v jsonb not null);
-create table if not exists fam.households(id uuid primary key default gen_random_uuid(), name text not null check (length(name) between 2 and 60), mailing text, created_at timestamptz default now());
+create table if not exists fam.households(id uuid primary key default gen_random_uuid(), name text not null check (length(name) between 2 and 60), mailing text, email text, phone text, created_at timestamptz default now());
 create unique index if not exists households_name on fam.households(lower(name));
 create table if not exists fam.rsvps(hh uuid references fam.households on delete cascade, event text check (event in ('thanksgiving','christmas')), status text check (status in ('yes','maybe','no')), adults int default 0 check (adults between 0 and 40), kids int default 0 check (kids between 0 and 40), need_bed bool default false, beds int default 0 check (beds between 0 and 40), diet text, note text, primary key(hh,event));
+create table if not exists fam.rooms(id uuid primary key default gen_random_uuid(), event text not null, hh uuid not null references fam.households on delete cascade, sleeps int not null check (sleeps between 1 and 20), area text not null check (length(area) between 2 and 80), nights text, note text, guest uuid references fam.households on delete set null, created_at timestamptz default now());
+-- wrong code attempts, so nobody can guess their way in
+create table if not exists fam.tries(ip text, at timestamptz default now());
 create table if not exists fam.votes(hh uuid references fam.households on delete cascade, event text, option text check (length(option) < 20), primary key(hh,event,option));
 create table if not exists fam.dishes(id uuid primary key default gen_random_uuid(), event text not null, course text not null, name text not null check (length(name) between 2 and 60), hh uuid references fam.households on delete set null, extra bool default false, pos serial);
 create table if not exists fam.fund_items(id uuid primary key default gen_random_uuid(), event text not null, name text not null, cost numeric(8,2) not null check (cost > 0), pos serial);
@@ -18,26 +21,35 @@ create unique index if not exists gifts_name on fam.gifts(lower(name));
 create table if not exists fam.kids(id uuid primary key default gen_random_uuid(), hh uuid references fam.households on delete cascade, name text not null check (length(name) between 2 and 40), month int check (month between 1 and 12), day int check (day between 1 and 31));
 create table if not exists fam.cards(kid uuid references fam.kids on delete cascade, hh uuid references fam.households on delete cascade, year int, primary key(kid,hh,year));
 
-create or replace function public.family_api(code text, action text, p jsonb default '{}'::jsonb)
-returns jsonb language plpgsql security definer set search_path = '' as $$
+CREATE OR REPLACE FUNCTION public.family_api(code text, action text, p jsonb DEFAULT '{}'::jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare
-  r text; org bool; ev text := p->>'event'; h uuid := nullif(p->>'hh','')::uuid; res jsonb := '{}'; g record; ids uuid[]; perm uuid[]; ok bool; i int; n int;
+  r text; org bool; ev text := p->>'event'; h uuid := nullif(p->>'hh','')::uuid; res jsonb := '{}'; g record; ids uuid[]; perm uuid[]; ok bool; i int; n int; addr text := coalesce(split_part(nullif(current_setting('request.headers',true),'')::jsonb->>'x-forwarded-for',',',1),'?');
 begin
-  select c.role into r from fam.codes c where c.hash = extensions.crypt(lower(trim(coalesce(code,''))), c.hash) limit 1;
-  if r is null then raise exception 'That code is not right. Check the family text and try again.'; end if;
+  delete from fam.tries t where t.at < now() - interval '1 hour';
+  if (select count(*) from fam.tries t where t.ip = addr and t.at > now() - interval '15 minutes') >= 12 or (select count(*) from fam.tries) >= 400 then return jsonb_build_object('error','Too many wrong codes. Wait 15 minutes and try again.'); end if;
+  select c.role into r from fam.codes c where c.hash = extensions.crypt(regexp_replace(lower(coalesce(code,'')),'[^a-z0-9]','','g'), c.hash) limit 1;
+  if r is null then insert into fam.tries(ip) values (addr); return jsonb_build_object('error','That code is not right. Check the family text and try again.'); end if;
   org := r = 'organizer';
   if ev is not null and ev not in ('thanksgiving','christmas') then raise exception 'Unknown event.'; end if;
-  if action in ('rsvp','vote','claim','add_dish','pledge','join_gift','add_kid','card') and (h is null or not exists(select 1 from fam.households where id = h)) then
+  if action in ('rsvp','vote','claim','add_dish','pledge','join_gift','add_kid','card','add_room','room') and (h is null or not exists(select 1 from fam.households where id = h)) then
     raise exception 'Tell us which household you are first.'; end if;
 
   if action = 'state' then null;
   elsif action = 'household' then
     if (select count(*) from fam.households) > 150 then raise exception 'The household list is full.'; end if;
+    if p ? 'email' and trim(p->>'email') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'That email does not look right.'; end if;
     if h is not null then
-      update fam.households set name = trim(p->>'name'), mailing = nullif(left(trim(p->>'mailing'),200),'') where id = h;
+      update fam.households set name = trim(p->>'name'), mailing = case when p ? 'mailing' then nullif(left(trim(p->>'mailing'),200),'') else mailing end, email = case when p ? 'email' then left(lower(trim(p->>'email')),120) else email end, phone = case when p ? 'phone' then nullif(left(trim(p->>'phone'),30),'') else phone end where id = h;
     else
       select id into h from fam.households where lower(name) = lower(trim(p->>'name'));
-      if h is null then insert into fam.households(name) values (trim(p->>'name')) returning id into h; end if;
+      if h is not null then raise exception 'That household is already on the list. Tap its name above.'; end if;
+      if not p ? 'email' then raise exception 'Add an email so we can reach you.'; end if;
+      insert into fam.households(name,email,phone) values (trim(p->>'name'),left(lower(trim(p->>'email')),120),nullif(left(trim(p->>'phone'),30),'')) returning id into h;
     end if;
     res := jsonb_build_object('hh', h);
   elsif action = 'rsvp' then
@@ -86,6 +98,16 @@ begin
     if (p->>'on')::bool then insert into fam.cards values ((p->>'id')::uuid,h,(p->>'year')::int) on conflict do nothing;
     else delete from fam.cards where kid = (p->>'id')::uuid and hh = h and year = (p->>'year')::int; end if;
 
+  elsif action = 'add_room' then
+    if (select count(*) from fam.rooms where hh = h) >= 12 then raise exception 'That is plenty of rooms. Remove one first.'; end if;
+    insert into fam.rooms(event,hh,sleeps,area,nights,note) values (ev,h,(p->>'sleeps')::int,trim(p->>'area'),left(p->>'nights',60),left(p->>'note',200));
+  elsif action = 'room' then
+    if p->>'do' = 'take' then
+      update fam.rooms set guest = h where id = (p->>'id')::uuid and guest is null and hh <> h;
+      if not found then raise exception 'Someone else just took that room. Try another one.'; end if;
+    elsif p->>'do' = 'free' then update fam.rooms set guest = null where id = (p->>'id')::uuid and (guest = h or hh = h);
+    elsif p->>'do' = 'drop' then delete from fam.rooms where id = (p->>'id')::uuid and hh = h; end if;
+
   elsif not org then raise exception 'Only the organizer can do that.';
   elsif action = 'set' then
     insert into fam.settings values (p->>'k', p->'v') on conflict (k) do update set v = excluded.v;
@@ -98,7 +120,7 @@ begin
   elsif action = 'unlock_gift' then
     update fam.gifts set fails = 0 where id = (p->>'id')::uuid;
   elsif action = 'remove' then
-    if p->>'what' in ('fund_items','dishes','pledges','gifts','kids','households') then
+    if p->>'what' in ('fund_items','dishes','pledges','gifts','kids','households','rooms') then
       if p->>'what' in ('gifts','households') and exists(select 1 from fam.gifts where gives_to is not null) then raise exception 'Undo the name draw first, then remove them.'; end if;
       execute format('delete from fam.%I where id = $1', p->>'what') using (p->>'id')::uuid;
     end if;
@@ -122,7 +144,10 @@ begin
   return coalesce(res,'{}') || jsonb_build_object(
     'organizer', org,
     'settings', (select coalesce(jsonb_object_agg(k,v),'{}') from fam.settings),
-    'households', (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'mailing',mailing) order by created_at),'[]') from fam.households),
+    'households', (select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'mailing',mailing,'reachable',email is not null) order by created_at),'[]') from fam.households),
+    'rooms', (select coalesce(jsonb_agg(to_jsonb(x) order by created_at),'[]') from fam.rooms x),
+    -- emails and phones go to the organizer, the household itself, and the two sides of a claimed room
+    'contacts', (select coalesce(jsonb_object_agg(c.id,jsonb_build_object('email',c.email,'phone',c.phone)),'{}') from fam.households c where org or c.id = h or exists(select 1 from fam.rooms m where (m.hh = h and m.guest = c.id) or (m.guest = h and m.hh = c.id))),
     'rsvps', (select coalesce(jsonb_agg(to_jsonb(x)),'[]') from fam.rsvps x),
     'votes', (select coalesce(jsonb_agg(to_jsonb(x)),'[]') from fam.votes x),
     'dishes', (select coalesce(jsonb_agg(to_jsonb(x) order by pos),'[]') from fam.dishes x),
@@ -136,6 +161,6 @@ exception
   when check_violation or invalid_text_representation or numeric_value_out_of_range then raise exception 'Something in that form is missing or out of range. Check it and try again.';
   when unique_violation then raise exception 'That name is already taken.';
   when datetime_field_overflow then raise exception 'That date does not exist. Check the month and day.';
-end $$;
+end $function$;
 revoke all on function public.family_api(text,text,jsonb) from public;
 grant execute on function public.family_api(text,text,jsonb) to anon, authenticated;
