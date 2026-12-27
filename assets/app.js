@@ -1,5 +1,5 @@
-import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261226225451';
-import qrcode from './qrcode.min.js?v=20261226225451';
+import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261226225604';
+import qrcode from './qrcode.min.js?v=20261226225604';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -260,13 +260,13 @@ const todo = () => { const r = mine(S.rsvps)[0], away = r?.status === 'no', hide
 
 /* ---------- render ---------- */
 // every family gets a chair, the viewer's own first, then who is coming, who has not said, and who can't
-const families = () => S.households.map((h, n) => { const r = S.rsvps.find(x => x.hh === h.id && x.event === ev); return { n, id: h.id, name: h.name, r, state: r?.status === 'yes' ? 'yes' : r?.status === 'no' ? 'no' : 'wait' }; }).sort((a, b) => (b.id === me) - (a.id === me) || 'yes wait no'.indexOf(a.state) - 'yes wait no'.indexOf(b.state));
+const families = () => S.households.map((h, n) => { const r = S.rsvps.find(x => x.hh === h.id && x.event === ev); return { n, id: h.id, name: h.name, r, state: r?.status || 'wait' }; }).sort((a, b) => (b.id === me) - (a.id === me) || 'yes maybe wait no'.indexOf(a.state) - 'yes maybe wait no'.indexOf(b.state));
 function hero() {
   const i = info(), n = daysTo(day(i.date));
   const when = n > 1 ? `${n} days to go` : n === 1 ? 'Tomorrow!' : n === 0 ? 'Today!' : '';
   $('#heroH').textContent = S ? NAMES[ev] : "There's a chair with your name on it.";
   $('#heroDate').textContent = S ? `${long(i.date)}. ${when}` : `${NAMES[ev]}, ${long(i.date)}. ${when}`;
-  if (S) { const f = families(), c = k => f.filter(x => x.state === k).length; $('#heroKey').innerHTML = `<b>Each chair is a family</b><span><i class="yes"></i>${c('yes')} coming</span><span><i></i>${c('wait')} no answer</span><span><i class="no"></i>${c('no')} can't come</span>`; }
+  if (S) { const f = families(), c = k => f.filter(x => x.state === k).length; $('#heroKey').innerHTML = `<b>Each chair is a family</b><span><i class="yes"></i>${c('yes')} coming</span><span><i class="maybe"></i>${c('maybe')} maybe</span><span><i></i>${c('wait')} no answer</span><span><i class="no"></i>${c('no')} can't come</span>`; }
   document.body.dataset.event = theme(ev); $('meta[name=theme-color]').content = theme(ev) === 'christmas' ? '#bfe0ea' : '#f4b52e';
   $('.switch').innerHTML = upcoming().map(e => `<button data-ev="${e}">${e === 'thanksgiving' ? 'Thanksgiving' : 'Christmas'}<small>${day(info(e).date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</small></button>`).join('');
   $$('.switch button').forEach(b => b.setAttribute('aria-pressed', b.dataset.ev === ev));
@@ -445,8 +445,8 @@ hero(); if (saved) { $('#gate').hidden = true; unlock(saved, !inHash).then(async
 }); }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226225451')).then(m => {
-  scene = m.createTable($('#table'), { still, onSeat: f => { if (!S) return $('#code').focus(); if (f.id === me) return go('rsvp'); toast(f.state === 'yes' ? `${f.name}: ${plural(f.r.adults + f.r.kids, 'person', 'people')} coming` : f.state === 'no' ? `${f.name} can't make it` : `${f.name} hasn't answered yet`); } });
+document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226225604')).then(m => {
+  scene = m.createTable($('#table'), { still, onSeat: f => { if (!S) return $('#code').focus(); if (f.id === me) return go('rsvp'); toast(f.state === 'yes' ? `${f.name}: ${plural(f.r.adults + f.r.kids, 'person', 'people')} coming` : f.state === 'no' ? `${f.name} can't make it` : f.state === 'maybe' ? `${f.name} might come` : `${f.name} hasn't answered yet`); } });
   scene.setTheme(theme(ev)); if (S) render(); else scene.setSeats(null); scene.setSheet($('#flow').open); window.__scene = scene;
 }).catch(e => { console.error('3D table unavailable', e); });
 addEventListener('scroll', () => { scene?.setScroll(Math.min(1, scrollY / innerHeight)); solid(); }, { passive: true });

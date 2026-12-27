@@ -1,8 +1,8 @@
-// The family table. Every chair is a family: plain wood until they answer, painted and pulled in when they are coming, faded when they can't.
+// The family table. Every chair is a family: plain wood until they answer, yellow for maybe, painted and pulled in when they are coming, faded when they can't.
 import * as T from './three/three.min.js';
 
 const SEATS = 24, GAP = 1.5, TABLE_W = 3, TOP = 1.5;
-const PAINT = ['#b3163a', '#1f6f78', '#f2efe6', '#4d7a35', '#e2602c', '#2f4f9e', '#7a2e63', '#f0c23b'];
+const PAINT = ['#b3163a', '#1f6f78', '#f2efe6', '#4d7a35', '#e2602c', '#2f4f9e', '#7a2e63'], MAYBE = '#ffd21f';
 export const THEMES = {
   thanksgiving: { ground: '#f4b52e', check: '#b3163a', sun: '#fff0cf', sky: '#ffe9b8', bounce: '#c67a1e' },
   christmas: { ground: '#bfe0ea', check: '#0f5a4e', sun: '#ffffff', sky: '#f3fbff', bounce: '#7fb0c0' },
@@ -147,7 +147,7 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
       const a = pop(s.a), e = pop(s.t), k2 = Math.min(1, Math.max(0, s.t)), no = s.info?.state === 'no';
       s.chair.visible = s.a > 0; s.chair.scale.setScalar(a); s.chair.position.set(s.side * T.MathUtils.lerp(2.75, 2.12, k2), s.t > 0 && s.t < 1 ? Math.sin(s.t * Math.PI) * .35 : 0, 0);
       const cm = s.chair.material; if (cm.transparent !== no) { cm.transparent = no; cm.needsUpdate = true; } cm.opacity = no ? .5 : 1; s.chair.castShadow = !no;
-      cm.color.lerpColors(no ? pc2.set('#ffffff') : bareC, s.col, k2); s.inner.material.color.lerpColors(pc.set('#fff'), s.col, k2); s.cup.material.color.lerpColors(pc.set('#fff'), s.col, k2);
+      cm.color.lerpColors(no ? pc2.set('#ffffff') : s.info?.state === 'maybe' ? pc2.set(MAYBE) : bareC, s.col, k2); s.inner.material.color.lerpColors(pc.set('#fff'), s.col, k2); s.cup.material.color.lerpColors(pc.set('#fff'), s.col, k2);
       s.plate.visible = s.inner.visible = s.cup.visible = s.a > 0 && !no; s.card.visible = s.a > 0 && !!s.info?.name; s.card.scale.setScalar(a); s.card.material.transparent = no; s.card.material.opacity = no ? .6 : 1;
       s.candle.visible = s.t > 0; s.candle.scale.setScalar(e); if (!still) s.flame.scale.set(1, 1 + Math.sin(clock * 9 + i * 2) * .12, 1);
     });
@@ -179,11 +179,11 @@ export function createTable(canvas, { onSeat, still = false } = {}) {
     setTheme(t) { theme = t; kick(); },
     setSheet(on) { sheetGoal = on ? 1 : 0; kick(); },
     setScroll(v) { scroll = v; if (still) kick(); },
-    // list: [{ id, name, state: 'yes' | 'wait' | 'no' }], one per family, or null for the full table shown before anyone signs in
+    // list: [{ id, name, state: 'yes' | 'maybe' | 'wait' | 'no' }], one per family, or null for the full table shown before anyone signs in
     setSeats(list) {
       close = list ? 1 : 0; offset(); setRows(list ? Math.max(4, Math.ceil(list.length / 2) + 1) : SEATS / 2);
       seats.forEach((s, i) => { const h = list ? list[i] : { id: 'x' + i * 7, state: 'yes' }, key = h ? h.id + h.name + h.state : ''; if (key === s.key) return; const same = h && s.info?.id === h.id; s.key = key; s.info = h || null; s.on = h ? 1 : 0; s.goal = h?.state === 'yes' ? 1 : 0;
-        if (h) { const color = PAINT[(list ? h.n ?? i : i * 5) % PAINT.length]; s.col.set(color); if (!same) { s.a = 0; s.t = 0; } if (h.name) { s.card.material.map?.dispose(); s.card.material.map = nameCard(h.name, h.state === 'yes' ? color : '#b9a08a'); s.card.material.needsUpdate = true; } s.delay = Math.min(i, 8) * .06; } }); settle = 6; kick();
+        if (h) { const color = PAINT[(list ? h.n ?? i : i * 5) % PAINT.length]; s.col.set(color); if (!same) { s.a = 0; s.t = 0; } if (h.name) { s.card.material.map?.dispose(); s.card.material.map = nameCard(h.name, h.state === 'yes' ? color : h.state === 'maybe' ? MAYBE : '#b9a08a'); s.card.material.needsUpdate = true; } s.delay = Math.min(i, 8) * .06; } }); settle = 6; kick();
     },
     render(dt = .016) { pose(dt); renderer.render(scene, cam); },
     pause() { visible = false; }, resume() { visible = true; kick(); },
