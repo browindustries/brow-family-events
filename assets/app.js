@@ -1,5 +1,5 @@
-import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261226224902';
-import qrcode from './qrcode.min.js?v=20261226224902';
+import { askCode, call, flush, pay, PREVIEW } from './store.js?v=20261226225451';
+import qrcode from './qrcode.min.js?v=20261226225451';
 
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -56,7 +56,7 @@ const contactFields = c => `<div class="field"><label for="hEmail">Email</label>
 const contactValues = () => ({ email: $('#hEmail').value.trim(), phone: $('#hPhone').value.trim(), sms_ok: $('#hSms').checked && !!$('#hPhone').value.trim() });
 function openBox(html, res) {
   const box = $('#whoBox'); box.innerHTML = html; box.setAttribute('aria-labelledby', 'whoT');
-  const finish = v => { box.onclose = null; if (box.open) box.close(); res(v); };
+  const finish = v => { box.onclose = null; if (box.open) box.close(); box.innerHTML = ''; res(v); };
   box.onclose = () => finish(false); box.onclick = e => { if (e.target === box) finish(false); };
   if (!box.open) box.showModal(); return { box, finish };
 }
@@ -66,7 +66,7 @@ function pickHousehold() {
     const list = S.households;
     const { box, finish } = openBox(`<h3 id="whoT">${list.length ? 'Which household are you?' : 'Pull up a chair'}</h3>${list.length ? `<div class="names">${list.map(h => `<button data-id="${esc(h.id)}">${esc(h.name)}</button>`).join('')}</div>` : ''}
       <form class="stack" style="margin-top:18px"><div class="field"><label for="newHH">${list.length ? 'Not on the list? Name for your place card' : 'Name for your place card'}</label><input id="newHH" maxlength="60" minlength="2" placeholder="The Smith family" required></div>${contactFields()}<button class="cta">Make our place card</button></form>`, res);
-    box.onclick = async e => { e.stopPropagation(); const b = e.target.closest('[data-id]'); if (e.target === box) return finish(false); if (!b) return; use(b.dataset.id); if (hh(me).reachable) { await act('state'); finish(true); } else { box.onclose = null; res(await details()); } };
+    box.onclick = async e => { e.stopPropagation(); const b = e.target.closest('[data-id]'); if (e.target === box) return finish(false); if (!b) return; use(b.dataset.id); await act('state'); finish(true); };
     $('form', box).onsubmit = async e => { e.preventDefault(); const r = await act('household', { hh: null, name: $('#newHH').value.trim(), ...contactValues() }, null, e.target); if (r) { use(r.hh); render(); finish(true); } };
   });
 }
@@ -77,14 +77,15 @@ function details() {
     $('form', box).onsubmit = async e => { e.preventDefault(); if (await act('household', { name: $('#hName').value.trim(), ...contactValues(), email_ok: $('#hMail').checked }, 'Details saved', e.target)) finish(true); };
   });
 }
-const ensure = async () => me && hh(me) ? hh(me).reachable || details() : pickHousehold();
+// an answer never waits on an email; pass true only where someone has to be able to reach them
+const ensure = async contact => (me && hh(me) || await pickHousehold()) && (!contact || hh(me).reachable || details());
 
 /* ---------- guided RSVP: a sheet over the table, both holidays at once ---------- */
 const onboard = async () => { if (await ensure() && !S.rsvps.some(r => r.hh === me)) flow(); };
 const coming2 = () => upcoming().some(e => !off(e).includes('menu') && S.rsvps.some(r => r.hh === me && r.event === e && r.status !== 'no'));
 function flow(step = 'seats') {
   const box = $('#flow'), coming = upcoming().filter(e => S.rsvps.some(r => r.hh === me && r.event === e && r.status !== 'no')), bed = S.rsvps.some(r => r.hh === me && r.need_bed && r.status !== 'no');
-  const order = ['seats', ...(step === 'seats' || coming.some(e => !off(e).includes('menu')) ? ['dish'] : []), ...(bed ? ['bed'] : []), ...(sharing ? ['have'] : []), 'done'], at = order.indexOf(step), next = () => flow(order[at + 1]);
+  const order = ['seats', ...(coming.length && (!hh(me).reachable || step === 'contact') ? ['contact'] : []), ...(step === 'seats' || coming.some(e => !off(e).includes('menu')) ? ['dish'] : []), ...(bed ? ['bed'] : []), ...(sharing ? ['have'] : []), 'done'], at = order.indexOf(step), next = () => flow(order[at + 1]);
   const count = (id, l, v) => `<div class="field"><label for="${id}">${l}</label><div class="count"><button type="button" data-step="-1" aria-label="Fewer ${l.toLowerCase()}">&minus;</button><input id="${id}" type="number" inputmode="numeric" min="0" max="40" value="${v}"><button type="button" data-step="1" aria-label="More ${l.toLowerCase()}">+</button></div></div>`;
   const view = {
     seats: () => `<h3 id="flowT">Who's coming?</h3><form class="stack">${upcoming().map((e, n) => `<fieldset><legend>${NAMES[e]}, ${short(info(e).date)}</legend><div class="picks">${[['yes', "We're in"], ['maybe', 'Maybe'], ['no', "Can't"]].map(([v, l]) => `<label><input type="radio" name="f-${e}" value="${v}" ${v === 'yes' && !n ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>`).join('')}<div class="pair">${count('fA', 'Adults', 2)}${count('fK', 'Kids', 0)}</div><fieldset><legend>Staying the night?</legend><div class="picks">${[['none', "We're set"], ['need', 'Need a room'], ['have', 'Have a room to share']].map(([v, l], n) => `<label><input type="radio" name="f-stay" value="${v}" ${n ? '' : 'checked'}>${l}</label>`).join('')}</div></fieldset><div class="field"><label for="fDiet">Allergies or food notes</label><input id="fDiet" maxlength="200"></div><button class="cta">Save our seats</button></form>`,
@@ -92,7 +93,8 @@ function flow(step = 'seats') {
       return `<h3 id="flowT">${all ? "You're bringing" : 'What can you bring?'}</h3>${evs.map(e => `<h4>${NAMES[e]}</h4>${auto(e) ? yours(e).map(d => `<div class="given"><strong>${esc(d.name)}</strong><button class="link" data-swap="${esc(d.id)}">Swap it</button></div>`).join('') || '<p>Every dish is covered. Just bring yourselves.</p>' : `<div class="chips">${S.dishes.filter(d => d.event === e && (!d.hh || d.hh === me)).map(d => `<button aria-pressed="${d.hh === me}" data-id="${esc(d.id)}">${esc(d.name)}</button>`).join('')}</div>`}`).join('')}<button class="cta wide" data-next>${all || S.dishes.some(d => d.hh === me) ? 'Next' : 'Decide later'}</button>`; },
     bed: () => `<h3 id="flowT">Pick a room</h3>${S.rooms.filter(r => coming.includes(r.event) && (!r.guest || r.guest === me) && r.hh !== me).map(r => `<button class="bed" data-room="${esc(r.id)}" aria-pressed="${r.guest === me}"><b>${nm(r.hh)}, sleeps ${r.sleeps}</b><span>${NAMES[r.event]}. ${esc(r.area)}${r.note ? `. ${esc(r.note)}` : ''}</span></button>`).join('') || '<p>No rooms posted yet. Your name is on the list, and everyone local can see you need one.</p>'}<button class="cta wide" data-next>Next</button>`,
     have: () => `<h3 id="flowT">Share your rooms</h3><form class="stack" data-kind="have"><div class="pair">${count('fR', 'Rooms', 1)}${count('fS', 'Each sleeps', 2)}</div><div class="field"><label for="fArea">Part of town</label><input id="fArea" maxlength="80" minlength="2" placeholder="Southwest Fort Wayne" required></div><button class="cta">Post our rooms</button></form>`,
-    done: () => `<h3 id="flowT">${coming.length ? 'Your place is set' : "We'll miss you"}</h3><p>${coming.length ? `You're on the list for ${coming.map(e => NAMES[e]).join(' and ')}. A confirmation is headed to your email.` : 'If plans change, come back and grab a chair.'}</p><div class="stack" style="margin-top:18px">${(() => { const has = k => !off().includes(k), o = [coming.length && has('gifts') && ['gifts', 'Join the gift exchange'], ['share', 'Invite family'], coming.length && has('fund') && ['fund', 'Chip in'], !coming.length && has('cards') && ['cards', 'See the birthday chain']].filter(Boolean); return o.map(([k, l], n) => `<button class="cta ${n ? 'plain' : ''}" data-to="${k}">${l}</button>`).join(''); })()}</div>`,
+    contact: () => `<h3 id="flowT">Your seats are saved</h3><p style="margin-bottom:16px">Where should we send the plan and any changes?</p><form class="stack" data-kind="contact">${contactFields(S.contacts[me])}<button class="cta">Send it here</button></form>`,
+    done: () => `<h3 id="flowT">${coming.length ? 'Your place is set' : "We'll miss you"}</h3><p>${coming.length ? `You're on the list for ${coming.map(e => NAMES[e]).join(' and ')}. ${hh(me).reachable ? 'A confirmation is headed to your email.' : ''}` : 'If plans change, come back and grab a chair.'}</p><div class="stack" style="margin-top:18px">${(() => { const has = k => !off().includes(k), o = [coming.length && has('gifts') && ['gifts', 'Join the gift exchange'], ['share', 'Invite family'], coming.length && has('fund') && ['fund', 'Chip in'], !coming.length && has('cards') && ['cards', 'See the birthday chain']].filter(Boolean); return o.map(([k, l], n) => `<button class="cta ${n ? 'plain' : ''}" data-to="${k}">${l}</button>`).join(''); })()}</div>`,
   };
   const keep = box.scrollTop, same = box.dataset.at === step; box.dataset.at = step;
   box.innerHTML = `<div class="bar"><div class="dots" role="img" aria-label="Step ${at + 1} of ${order.length}">${order.map((_, i) => `<i class="${i <= at ? 'on' : ''}"></i>`).join('')}</div><button class="x" data-x aria-label="Close">&times;</button></div>${view[step]()}`;
@@ -112,12 +114,13 @@ function flow(step = 'seats') {
   };
   const f = $('form', box); if (f) f.onsubmit = async e => {
     e.preventDefault(); lastBtn = $('.cta', f);
+    if (f.dataset.kind === 'contact') { const after = order[at + 1]; if (await act('household', { name: hh(me).name, ...contactValues() }, null, f)) flow(after); return; }
     if (f.dataset.kind === 'have') { const n = Math.min(6, Math.max(1, num('fR'))); for (let i = 0; i < n; i++) if (!await act('add_room', { event: coming[0] || ev, sleeps: Math.max(1, num('fS')), area: $('#fArea').value.trim(), nights: nights() }, null, i === n - 1 ? f : null)) return; sharing = false; return flow('done'); }
     const a = num('fA'), k = num('fK'), want = upcoming().map(x => [x, $(`input[name=f-${x}]:checked`, f)?.value]).filter(x => x[1]), any = want.some(x => x[1] !== 'no'); if (any && a + k < 1) return toast('Add at least one person.');
     const base = { adults: a, kids: k, need_bed: $('input[name=f-stay]:checked', f).value === 'need', diet: val('fDiet') };
     sharing = $('input[name=f-stay]:checked', f).value === 'have';
     if (!await act('rsvp_all', { ...base, list: want.map(([event, status]) => ({ event, status })) }, null, f)) return;
-    if (!any) return flow('done'); setEvent(want.find(x => x[1] !== 'no')[0]); flow(coming2() ? 'dish' : 'done');
+    if (!any) return flow('done'); setEvent(want.find(x => x[1] !== 'no')[0]); flow(!hh(me).reachable ? 'contact' : coming2() ? 'dish' : 'done');
   };
 }
 
@@ -211,8 +214,9 @@ const V = {
   organizer() {
     const i = info(), v = k => esc(i[k] || '');
     return `<h2>Host tools</h2><div class="hostpage"><div class="panel"><h3>What's on for ${short(i.date)}</h3><p>Tap to hide a button or bring it back.</p><div class="chips">${TABS.filter(t => t[0] !== 'plan' && t[0] !== 'host').map(([k, l]) => `<button data-tabon="${k}" aria-pressed="${!off().includes(k)}">${l}</button>`).join('')}</div></div>
+      ${bugPanel()}
       ${off().includes('menu') ? '' : `<div class="panel">${foodMode()}<div class="row"><button class="cta plain" data-do="editfood">Edit the food list</button>${S.dishes.some(d => d.event === ev && !d.hh) ? '<button class="cta plain" data-do="sharerest">Hand out what\'s left</button>' : ''}</div></div>`}
-      <details id="o5"><summary>Families and chairs</summary><div class="hat"><form class="inline" style="margin:0;grid-template-columns:1fr auto;align-items:end" data-form="family"><div class="field"><label for="famName">Add a family</label><input id="famName" maxlength="60" minlength="2" placeholder="Name on their chair" required></div><button class="cta">Add chair</button></form><ul class="items">${S.households.map(x => { const c = S.contacts[x.id] || {}, st = S.rsvps.find(q => q.hh === x.id && q.event === ev)?.status || 'none'; return `<li><span>${esc(x.name)}<small>${c.email ? esc(c.email) : 'No email yet'}${c.phone ? `, ${esc(c.phone)}` : ''}</small></span><span class="famctl"><select data-mark="${esc(x.id)}" aria-label="${esc(x.name)} for ${NAMES[ev]}">${[['none', 'No answer'], ['yes', 'Coming'], ['maybe', 'Maybe'], ['no', 'Not coming']].map(([v, l]) => `<option value="${v}" ${v === st ? 'selected' : ''}>${l}</option>`).join('')}</select>${rm('households', x.id)}</span></li>`; }).join('')}</ul><div class="row" style="margin:0"><button class="cta plain" data-do="emails">Copy all emails</button></div>${S.kids.length ? `<h3>Birthdays</h3><ul class="items">${S.kids.map(x => `<li><span>${esc(x.name)}, ${MONTHS[x.month - 1]} ${x.day}</span>${rm('kids', x.id)}</li>`).join('')}</ul>` : ''}</div></details>
+      <details id="o5"><summary>Families and chairs</summary><div class="hat"><form class="inline" style="margin:0;grid-template-columns:1fr auto;align-items:end" data-form="family"><div class="field"><label for="famName">Add a family</label><input id="famName" maxlength="60" minlength="2" placeholder="Name on their chair" required></div><button class="cta">Add chair</button></form><ul class="items">${S.households.map(x => { const c = S.contacts[x.id] || {}, st = S.rsvps.find(q => q.hh === x.id && q.event === ev)?.status || 'none'; return `<li><span>${esc(x.name)}</span><span class="famctl"><select data-mark="${esc(x.id)}" aria-label="${esc(x.name)} for ${NAMES[ev]}">${[['none', 'No answer'], ['yes', 'Coming'], ['maybe', 'Maybe'], ['no', 'Not coming']].map(([v, l]) => `<option value="${v}" ${v === st ? 'selected' : ''}>${l}</option>`).join('')}</select>${rm('households', x.id)}</span><span class="famcon" data-contact="${esc(x.id)}"><input type="tel" aria-label="Cell number for ${esc(x.name)}" placeholder="Cell number" value="${esc(c.phone)}" maxlength="30"><input type="email" aria-label="Email for ${esc(x.name)}" placeholder="Email" value="${esc(c.email)}" maxlength="120"></span></li>`; }).join('')}</ul><form class="stack" data-form="bulk"><div class="field"><label for="bulk">Paste a whole list, one family per line</label><textarea id="bulk" rows="5" placeholder="Harvey, 260-555-0101, harvey@email.com"></textarea></div><button class="cta">Add them all</button></form><div class="row" style="margin:0"><button class="cta plain" data-do="emails">Copy all emails</button></div>${S.kids.length ? `<h3>Birthdays</h3><ul class="items">${S.kids.map(x => `<li><span>${esc(x.name)}, ${MONTHS[x.month - 1]} ${x.day}</span>${rm('kids', x.id)}</li>`).join('')}</ul>` : ''}</div></details>
       <details id="o1"><summary>${NAMES[ev]} date, house and schedule</summary><div><form class="stack" data-form="event"><div class="pair"><div class="field"><label for="oDate">Date</label><input id="oDate" type="date" value="${v('date')}" required></div><div class="field"><label for="oStart">Doors open</label><input id="oStart" type="time" value="${v('start')}"></div></div><div class="field"><label for="oHost">Host or place name</label><input id="oHost" value="${v('host')}"></div><div class="field"><label for="oAddr">Address</label><input id="oAddr" value="${v('address')}"></div><div class="field"><label for="oNotes">Parking and arrival notes</label><textarea id="oNotes">${v('notes')}</textarea></div><div class="field"><label for="oPlan">Schedule, one line each, time first</label><textarea id="oPlan" rows="6">${v('plan')}</textarea></div><button class="cta">Save details</button></form></div></details>
       <details id="o0"><summary>Send a message</summary><div class="hat"><form class="stack" data-form="cast"><div class="field"><label for="bWho">Send to</label><select id="bWho"><option value="all">Every household</option><option value="yes">Coming to ${NAMES[ev]}</option><option value="waiting">No answer yet for ${NAMES[ev]}</option></select></div><div class="field"><label for="bSubject">Email subject</label><input id="bSubject" maxlength="120"></div><div class="field"><label for="bBody">Message</label><textarea id="bBody" maxlength="3000" minlength="5" required></textarea></div><div class="row" style="margin:0"><label class="check"><input type="checkbox" id="bMail" checked>Email</label><label class="check" ${S.settings.sms?.on ? '' : 'hidden'}><input type="checkbox" id="bSms">Text</label></div><button class="cta">Send it</button><button type="button" class="cta plain" data-do="group">Text it from my phone</button></form>${S.log ? `<p>${S.log.sent} sent, ${S.log.waiting} waiting${S.log.failed ? `, ${S.log.failed} failed (${esc(S.log.error)})` : ''}</p>` : ''}</div></details></div>`;
   },
@@ -220,6 +224,24 @@ const V = {
 const rm = (what, id, l = 'Remove') => `<button class="link" data-rm="${what}" data-id="${esc(id)}">${armed === id ? 'Tap again' : l}</button>`;
 const off = (e = ev) => S?.settings?.tabs?.[e] || [];
 const auto = (e = ev) => info(e).food === 'auto';
+const IOS = /iPhone|iPad|iPod|Mac/.test(navigator.userAgent), tel = p => { const d = (p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : d.length > 10 ? '+' + d : ''; };
+const smsUrl = (nums, body) => IOS ? nums.length > 1 ? `sms:/open?addresses=${nums.join(',')}&body=${encodeURIComponent(body)}` : `sms:${nums[0]}&body=${encodeURIComponent(body)}` : `sms:${nums.join(',')}?body=${encodeURIComponent(body)}`;
+// who still owes an answer, a real answer, or a dish
+function toBug() {
+  const n = daysTo(day(info().date)), left = n > 1 ? `${n} days out` : n === 1 ? 'tomorrow' : 'today', when = `${NAMES[ev]} is ${short(info().date)}, ${left}`;
+  const ask = [`${when} and your chair is still empty. Yes, no or maybe?`, `Still waiting on you. ${when}. It takes one tap.`, `Everyone can see your empty chair. ${when}. Are you coming?`, `I will keep texting until you answer. ${when}.`][n % 4];
+  return families().filter(f => f.id !== me).map(f => f.state === 'no' ? null : !f.r ? { ...f, why: 'No answer', text: ask } : f.r.status === 'maybe' ? { ...f, why: 'Maybe', text: `Maybe is not a number of plates. ${when}. Yes or no?` } : !auto() && !off().includes('menu') && !S.dishes.some(d => d.event === ev && d.hh === f.id) ? { ...f, why: 'Coming, no dish', text: `You're coming but you're not bringing anything yet. Pick a dish for ${NAMES[ev]}.` } : null).filter(Boolean);
+}
+const link = path => invite() + (path ? '&go=' + path : '');
+function bugPanel() {
+  const list = toBug(), nums = list.filter(f => !f.r).map(f => tel(S.contacts[f.id]?.phone)).filter(Boolean), mail = list.filter(f => !f.r && S.contacts[f.id]?.email).length, hard = info().nag === 'relentless';
+  return `<div class="panel"><h3>Who to bug</h3>${list.length ? `<ul class="items">${list.map(f => { const t = tel(S.contacts[f.id]?.phone); return `<li><span>${esc(f.name)}<small>${f.why}</small></span>${t ? `<a class="cta small-cta" href="${esc(smsUrl([t], `${f.text} ${link(f.r ? f.r.status === 'yes' ? 'menu' : 'rsvp' : 'rsvp')}`))}">Text them</a>` : `<button class="link" data-do="numbers">Add number</button>`}</li>`; }).join('')}</ul>` : '<p>Nobody. Everyone has answered.</p>'}
+    ${nums.length > 1 ? `<div class="row"><a class="cta plain" href="${esc(smsUrl(nums, `${NAMES[ev]} is ${short(info().date)} and we still need your answer. ${link('rsvp')}`))}">Text all ${nums.length} at once</a></div>` : ''}</div>
+    <div class="panel"><fieldset class="mode"><legend>Automatic emails</legend><div class="picks two"><label><input type="radio" name="nagmode" value="gentle" ${hard ? '' : 'checked'}>Gentle</label><label><input type="radio" name="nagmode" value="relentless" ${hard ? 'checked' : ''}>Relentless</label></div></fieldset><p style="margin-top:12px">${hard ? 'Every other morning until they answer, then every morning for the last six days.' : 'A nudge at 14 and 7 days out.'}</p>${mail ? `<button class="cta" data-do="inviteall">Email the invite to ${plural(mail, 'family', 'families')}</button>` : ''}</div>`;
+}
+// match a pasted name to a chair we already have: "Harvey" finds "Harvey and family", "Bowers" finds "The Bowers"
+const words = n => n.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(w => w && !['the', 'and', 'family', 'brow'].includes(w));
+function findFamily(n) { const w = words(n); let best = null, score = 0; for (const h of S.households) { const k = words(h.name), c = w.filter(x => k.includes(x)).length; if (c > score) { score = c; best = h; } } return best; }
 const foodMode = () => `<fieldset class="mode"><legend>How does food get picked?</legend><div class="picks two"><label><input type="radio" name="foodmode" value="pick" ${auto() ? '' : 'checked'}>Families choose</label><label><input type="radio" name="foodmode" value="auto" ${auto() ? 'checked' : ''}>Assign it when they RSVP</label></div></fieldset>`;
 // each tab carries its own host controls
 const HOSTBOX = {
@@ -312,7 +334,7 @@ document.addEventListener('click', async e => {
   const l = e.target.closest('a[href^="#"]'); if (l && S && document.getElementById(l.hash.slice(1))) { e.preventDefault(); return go(l.hash.slice(1)); }
   if (e.target.closest('#payGo')) {
     const n = num('amt') || amount; if (n < 1 || n > 5000) { e.preventDefault(); return toast('Pick an amount between $1 and $5,000.'); }
-    if (!me || !hh(me)?.reachable) { e.preventDefault(); return void ensure(); }
+    if (!me || !hh(me)?.reachable) { e.preventDefault(); return void ensure(true); }
     drafts.delete('amt'); return void act('pledge', { event: ev, amount: n }, `${money(n)} added to the pie. Finish it in ${payName()}`);
   }
   const b = e.target.closest('button'); if (!b || b.closest('#whoBox, #flow')) return; const d = b.dataset; lastBtn = b;
@@ -325,7 +347,7 @@ document.addEventListener('click', async e => {
   if (d.amt) { amount = +d.amt; $('#amt').value = ''; drafts.delete('amt'); payLabel(); $$('[data-amt]').forEach(x => x.setAttribute('aria-pressed', x === b)); return; }
   if (d.dish) { if (await ensure()) quick('claim', { id: d.dish, on: !!d.on }, s => { const x = s.dishes.find(q => q.id === d.dish); x.hh = d.on ? me : null; }, d.on ? "It's yours. Thank you!" : 'Back on the open list'); return; }
   if (d.card) { if (await ensure()) quick('card', { id: d.card, year: +d.year, on: !!d.on }, s => { s.cards = s.cards.filter(c => c.kid !== d.card || c.hh !== me || c.year !== +d.year); if (d.on) s.cards.push({ kid: d.card, hh: me, year: +d.year }); }, d.on ? 'Link added to the chain' : 'Link removed'); return; }
-  if (d.room) { if (await ensure()) act('room', { id: d.room, do: d.how }, { take: 'Room is yours. Give them a call', free: 'Room is open again', drop: 'Room taken down' }[d.how]); return; }
+  if (d.room) { if (await ensure(d.how === 'take')) act('room', { id: d.room, do: d.how }, { take: 'Room is yours. Give them a call', free: 'Room is open again', drop: 'Room taken down' }[d.how]); return; }
   if (d.tabon) { const on = b.getAttribute('aria-pressed') !== 'true', list = on ? off().filter(x => x !== d.tabon) : [...off(), d.tabon], v = { ...S.settings.tabs, [ev]: list }; return void quick('set', { k: 'tabs', v }, s => { s.settings.tabs = v; }, `${b.textContent} is ${on ? 'back' : 'hidden'} for ${short(info().date)}`); }
   if (d.swap) return void act('swap', { id: d.swap }, 'Swapped');
   if (d.unpledge) return void act('unpledge', { id: d.unpledge }, 'Pledge removed');
@@ -338,6 +360,8 @@ document.addEventListener('click', async e => {
     case 'hide': match = null; return render();
     case 'copy': return copy(invite());
     case 'details': return void details();
+    case 'numbers': { const o = $('#o5'); o.open = true; scrollTo({ top: o.getBoundingClientRect().top + scrollY - $('header').offsetHeight - 8 }); return; }
+    case 'inviteall': { const x = await act('invite_all', { event: ev }); if (x) toast(x.queued ? `${plural(x.queued, 'invite')} on the way` : 'They already have the invite'); return; }
     case 'editfood': editMenu = true; return go('menu');
     case 'sharerest': return void act('share_rest', { event: ev }, 'Every dish has a family');
     case 'editmenu': editMenu = !editMenu; render(); toTop(); return;
@@ -364,9 +388,9 @@ function pinBox(id, name) {
   box.showModal();
 }
 document.addEventListener('submit', async e => {
-  const f = e.target, k = f.dataset.form; if (!k) return; e.preventDefault(); lastBtn = e.submitter; const hostOnly = f.closest('#organizer, .hostbox, .hostform'); if (!hostOnly && !await ensure()) return;
+  const f = e.target, k = f.dataset.form; if (!k) return; e.preventDefault(); lastBtn = e.submitter; const hostOnly = f.closest('#organizer, .hostbox, .hostform'); if (!hostOnly && !await ensure(k === 'room')) return;
   const live = document.contains(f) ? f : $(`[data-form="${k}"]`), g = {
-    rsvp: async () => { const status = $('input[name=status]:checked').value, a = num('adults'), c = num('kids'); if (status !== 'no' && a + c < 1) return toast('Add at least one person.'); const r = await act('rsvp', { event: ev, status, adults: a, kids: c, need_bed: $('#need_bed').checked, diet: val('diet'), note: val('note') }, null, live); if (r) { editing = false; render(); if (status === 'yes') { go('top'); toast('Your chair is at the table'); } else { go('rsvp'); toast('Answer saved'); } } },
+    rsvp: async () => { const status = $('input[name=status]:checked').value, a = num('adults'), c = num('kids'); if (status !== 'no' && a + c < 1) return toast('Add at least one person.'); const r = await act('rsvp', { event: ev, status, adults: a, kids: c, need_bed: $('#need_bed').checked, diet: val('diet'), note: val('note') }, null, live); if (r) { editing = false; render(); if (status === 'yes') { go('top'); toast('Your chair is at the table'); } else { go('rsvp'); toast('Answer saved'); } if (status !== 'no' && !hh(me).reachable) details(); } },
     dish: () => act('add_dish', { event: ev, name: val('dishName'), course: val('dishCourse') }, 'Dish added', live),
     room: () => act('add_room', { event: ev, sleeps: num('rSleeps'), area: val('rArea'), nights: val('rNights'), note: val('rNote') }, 'Room posted', live),
     gift: () => act('join_gift', { event: pool(), name: val('gName'), pin: val('gPin'), wish: val('gWish') }, "You're in the hat. Remember that PIN", live),
@@ -381,12 +405,24 @@ document.addEventListener('submit', async e => {
     cost: () => act('fund_item', { event: ev, name: val('cName'), cost: num('cCost') }, 'Cost added', live),
     pay: () => act('set', { k: 'pay', v: { ...S.settings.pay, label: val('pLabel'), url: val('pUrl') } }, 'Payment link saved', live),
     menuitem: () => act('menu_item', { event: ev, name: val('mName'), course: val('mCourse') }, 'Added to the menu', live),
+    bulk: async () => {
+      const rows = val('bulk').split('\n').map(l => l.trim()).filter(Boolean); let ok = 0; const bad = [];
+      for (const l of rows) {
+        const email = l.match(/[^\s,;<>]+@[^\s,;<>]+\.[^\s,;<>]+/)?.[0], rest = email ? l.replace(email, ' ') : l, phone = rest.match(/\+?[\d(][\d\s().-]{8,}\d/)?.[0]?.trim(), name = (phone ? rest.replace(phone, ' ') : rest).replace(/[,;:<>\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!name || (!email && !phone)) { bad.push(l); continue; }
+        const f = findFamily(name), c = { ...(email && { email }), ...(phone && { phone }) };
+        try { S = await call(code, 'household', { hh: f?.id || null, name: f?.name || name, ...c }); if (!f && !email && phone) S = await call(code, 'household', { hh: S.hh, name, phone }); ok++; } catch { bad.push(l); }
+      }
+      drafts.delete('bulk'); if (bad.length) drafts.set('bulk', bad.join('\n')); render(); toast(bad.length ? `${ok} added. Fix the ones still in the box.` : `${plural(ok, 'family', 'families')} added`);
+    },
     family: () => act('household', { hh: null, name: val('famName') }, 'Chair added', live),
     budget: () => act('set', { k: 'gift', v: { budget: num('gBudget') || null } }, 'Saved', live),
   }; g[k]?.();
 });
 document.addEventListener('change', e => { const i = e.target, row = i.closest('[data-dish-row]');
   if (row) return void silent('edit_dish', { id: row.dataset.dishRow, name: $('input', row).value.trim(), course: row.dataset.course, hh: $('select', row).value || null });
+  const con = i.closest('[data-contact]'); if (con) { const id = con.dataset.contact, [ph, em] = $$('input', con); if (!em.checkValidity()) return toast('That email does not look right.'); return void silent('household', { hh: id, name: hh(id).name, phone: ph.value.trim(), ...(em.value.trim() && { email: em.value.trim() }) }); }
+  if (i.name === 'nagmode') return void act('nag_mode', { event: ev, mode: i.value }, i.value === 'relentless' ? 'They will regret not answering' : 'Going easy on them');
   if (i.dataset.mark) return void act('mark', { hh: i.dataset.mark, event: ev, status: i.value }, 'Chair updated');
   if (i.name === 'foodmode') return void act('food_mode', { event: ev, mode: i.value }, i.value === 'auto' ? 'Everyone coming has a dish' : 'Families pick their own'); if (i.id === 'fee') payLabel(); if (i.dataset.received) act('received', { id: i.dataset.received, on: i.checked }, i.checked ? 'Marked received' : 'Marked unpaid'); });
 document.addEventListener('input', e => { const i = e.target; if (!i.id || !i.closest('[data-form]') || i.id === 'gPin') return; if (i.type === 'radio') $$(`input[name="${i.name}"]`).forEach(x => drafts.set(x.id, x.checked)); else drafts.set(i.id, i.type === 'checkbox' ? i.checked : i.value); if (i.id === 'amt') payLabel(); if (i.id === 'amt' && i.value) $$('[data-amt]').forEach(x => x.setAttribute('aria-pressed', false)); });
@@ -409,7 +445,7 @@ hero(); if (saved) { $('#gate').hidden = true; unlock(saved, !inHash).then(async
 }); }
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226224902')).then(m => {
+document.fonts.load('40px Caprasimo').catch(() => {}).then(() => import('./scene.js?v=20261226225451')).then(m => {
   scene = m.createTable($('#table'), { still, onSeat: f => { if (!S) return $('#code').focus(); if (f.id === me) return go('rsvp'); toast(f.state === 'yes' ? `${f.name}: ${plural(f.r.adults + f.r.kids, 'person', 'people')} coming` : f.state === 'no' ? `${f.name} can't make it` : `${f.name} hasn't answered yet`); } });
   scene.setTheme(theme(ev)); if (S) render(); else scene.setSeats(null); scene.setSheet($('#flow').open); window.__scene = scene;
 }).catch(e => { console.error('3D table unavailable', e); });
